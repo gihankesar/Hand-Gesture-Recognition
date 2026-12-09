@@ -221,12 +221,14 @@ def run(args):
                 if args.headless:
                     continue
 
-                display_text = (
-                    collection_text
-                    if collector is not None
-                    else trial_text
-                )
+                display_text = trial_text
 
+                if collector is not None:
+                    display_text = collection_text
+                    size = collector.hand_size(hands)
+
+                    if size is not None:
+                        display_text += f" | {size:.0f}px"
                 draw(
                     frame,
                     hands,
@@ -243,13 +245,35 @@ def run(args):
                     break
 
                 # Capture a dataset sample.
-                if key == ord(" ") and collector is not None:
+                if collector is not None:
 
-                    if not collector.complete:
+                    if key == ord(" "):
                         collection_text = collector.capture(hands)
 
-                        if collector.complete:
-                            print(f"Collection complete: {collector.path}")
+                    elif key == ord("1"):
+                        collection_text = collector.select_gesture(
+                            "Open Palm"
+                        )
+
+                    elif key == ord("2"):
+                        collection_text = collector.select_gesture(
+                            "Four Fingers"
+                        )
+
+                    elif key == ord("r"):
+                        collection_text = collector.cycle_rotation()
+
+                    elif key == ord("d"):
+                        collection_text = collector.toggle_distance()
+
+                    elif key == ord("n"):
+                        collection_text = collector.next_condition()
+
+                    elif key == ord("z"):
+                        collection_text = collector.undo()
+
+                    elif key == ord("m"):
+                        diagnostics = True
 
                 elif key == ord("m"):
                     diagnostics = True
