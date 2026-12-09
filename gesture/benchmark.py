@@ -13,13 +13,17 @@ class Benchmark:
                                         ('Edge hold', 5), ('Rotate slowly to front', 5)]]
         self.index = 0
         self.start = None
+        self.ready_since = None
+        self.record_start = None
+        self.target_since = None
         self.previous = None
         self.rows = []
         self.done = False
+        self.aborted = False
         self.closed = False
         folder = Path('benchmarks')
         folder.mkdir(exist_ok=True)
-        self.path = folder / ('benchmark_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.csv')
+        self.path = folder / ('benchmark_v2_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.csv')
         self.file = self.path.open('w', newline='', encoding='utf-8')
         self.writer = csv.DictWriter(self.file, fieldnames=['phase','expected','elapsed_ms','predicted','hands','orientation','score','classification_ms','detection_ms','observation_ms','frame_interval_ms','label_switch'])
         self.writer.writeheader()
@@ -30,12 +34,45 @@ class Benchmark:
         if self.start is None:
             self.start = now
         expected, phase, duration = self.plan[self.index]
+        hand = hands[0] if len(hands) == 1 else None
+        label = hand.label if hand else ('No hand' if not hands else 'Multiple hands')
+        f = hand.features.get('image3d') if hand else None
+        angle = getattr(f, 'palm_orientation', None)
+        front = angle is not None and angle <= 25
+        edge = angle is not None and angle >= 65
+        rotating = phase.startswith('Rotate')
+        initial = edge if phase in ('Edge hold', 'Rotate slowly to front') else front
+        target = edge if phase == 'Rotate slowly to edge' else front
         elapsed = now - self.start
-        if elapsed < 3000:
-            return f'Get ready: {expected} | {phase} | {(3000-elapsed)/1000:.1f}s'
-        if elapsed >= 3000 + duration*1000:
+        if self.record_start is None:
+            if elapsed >= 30000:
+                print(f'Readiness timeout: {expected} / {phase}; benchmark partial')
+                self.done = True
+                self.aborted = True
+                return 'Benchmark stopped: readiness timeout'
+            rest = 3000 if self.index in (0, 4) else 0
+            if elapsed < rest or not initial:
+                self.ready_since = None
+                return f'{expected} | Prepare {"edge" if phase in ("Edge hold", "Rotate slowly to front") else "front"} | angle {angle if angle is None else round(angle)}'
+            if self.ready_since is None:
+                self.ready_since = now
+            if now - self.ready_since < 700:
+                return f'{expected} | Hold steady: preparing'
+            self.record_start = now
+        recorded = now - self.record_start
+        if rotating:
+            if target:
+                if self.target_since is None:
+                    self.target_since = now
+            else:
+                self.target_since = None
+        reached = self.target_since is not None and now - self.target_since >= 700
+        finished = (reached or recorded >= 15000) if rotating else recorded >= duration*1000
+        if finished:
+            if rotating and not reached:
+                print(f'Rotation target not reached: {expected} / {phase}')
             self.index += 1
-            self.start = None
+            self.start = self.ready_since = self.record_start = self.target_since = None
             self.previous = None
             self.file.flush()
             if self.index == len(self.plan):
@@ -43,11 +80,8 @@ class Benchmark:
                 return 'Benchmark complete'
             g, p, _ = self.plan[self.index]
             return f'Next: {g} | {p}'
-        hand = hands[0] if len(hands) == 1 else None
-        label = hand.label if hand else ('No hand' if not hands else 'Multiple hands')
-        f = hand.features.get('image3d') if hand else None
         prev = self.previous
-        row = dict(phase=phase, expected=expected, elapsed_ms=elapsed-3000,
+        row = dict(phase=phase, expected=expected, elapsed_ms=recorded,
                    predicted=label, hands=len(hands), orientation=getattr(f,'palm_orientation',None),
                    score=hand.adaptive_score if hand else None,
                    classification_ms=hand.classification_ms if hand else None,
@@ -57,14 +91,14 @@ class Benchmark:
         self.writer.writerow(row)
         self.rows.append(row)
         self.previous = (now,label)
-        return f'{self.index+1}/8 {expected} | {phase} | {duration-(elapsed-3000)/1000:.1f}s'
+        return f'{self.index+1}/8 {expected} | {phase} | angle {angle if angle is None else round(angle)} | {recorded/1000:.1f}s'
 
     def close(self):
         if self.closed:
             return
         self.closed = True
         self.file.close()
-        print(f'Benchmark CSV: {self.path} ({"complete" if self.done else "partial"})')
+        print(f'Benchmark CSV: {self.path} ({"complete" if self.done and not self.aborted else "partial"})')
         if not self.rows:
             return
         for name, rows in [('Overall',self.rows)] + [(g,[r for r in self.rows if r['expected']==g]) for g in ('Open Palm','Four Fingers')]:
