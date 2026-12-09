@@ -12,7 +12,9 @@ class Observation:
     features: dict
 
 
-def observe(result, width, height, geometry, limits, diagnostics=False):
+def observe(result, width, height, geometry, limits, diagnostics=False, adaptive=None):
+    if adaptive is not None and geometry != "image3d":
+        raise ValueError("Adaptive classification requires Image3D geometry")
     observations = []
     for i, hand in enumerate(result.hand_landmarks):
         pixels = image_points(hand, width, height)
@@ -27,7 +29,10 @@ def observe(result, width, height, geometry, limits, diagnostics=False):
                 world = result.hand_world_landmarks
                 points = [(p.x, p.y, p.z) for p in world[i]] if i < len(world) else []
             features[mode] = extract(points)
-        observations.append(Observation(classify(features[geometry], limits), pixels, features))
+        label = classify(features[geometry], limits)
+        if adaptive is not None and label == "Open Palm":
+            label = adaptive.classify(features[geometry])
+        observations.append(Observation(label, pixels, features))
     return observations
 
 

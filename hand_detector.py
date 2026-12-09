@@ -1,4 +1,3 @@
-
 """Run the webcam communicator or replay a constant-frame-rate recording."""
 import argparse
 from dataclasses import asdict
@@ -49,6 +48,9 @@ def parser():
     cli.add_argument("--collect", action="store_true",
                      help="enable guided dataset collection")
 
+    cli.add_argument("--adaptive", type=Path, metavar="CSV",
+                     help="enable experimental Image3D classifier using training CSV")
+    cli.add_argument("--adaptive-margin", type=float, default=0.0)
     return cli
 
 
@@ -76,6 +78,14 @@ def run(args):
 
     if args.collect and (args.headless or args.video or args.trace):
         raise ValueError("Collection requires a live camera preview without trace mode")
+
+    adaptive = None
+    if args.adaptive is not None:
+        if args.collect:
+            raise ValueError("Use collection and adaptive modes separately")
+        from gesture.adaptive import AdaptiveClassifier
+        adaptive = AdaptiveClassifier(args.adaptive, margin=args.adaptive_margin)
+        args.geometry = "image3d"
 
     speech = Speech(args.speak)
 
@@ -170,7 +180,8 @@ def run(args):
                     height,
                     args.geometry,
                     limits,
-                    diagnostics or collector is not None
+                    diagnostics or collector is not None,
+                    adaptive=adaptive
                 )
 
                 labels = [hand.label for hand in hands]
