@@ -155,7 +155,7 @@ def run(args):
 
         if args.benchmark:
             from gesture.benchmark import Benchmark
-            benchmark = Benchmark()
+            benchmark = Benchmark(margin=args.adaptive_margin)
 
         with vision.HandLandmarker.create_from_options(options) as detector:
 

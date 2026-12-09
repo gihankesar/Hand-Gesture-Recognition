@@ -4,10 +4,15 @@ from datetime import datetime
 from pathlib import Path
 from collections import Counter
 from statistics import mean
+from time import perf_counter_ns
+from .temporal import TemporalClassifier
 
 
 class Benchmark:
-    def __init__(self):
+    def __init__(self, margin=0.0):
+        self.temporal = TemporalClassifier()
+        self.margin = margin
+        self.previous_temporal = None
         self.plan = [(g, p, seconds) for g in ('Open Palm', 'Four Fingers')
                      for p, seconds in [('Front hold', 5), ('Rotate slowly to edge', 5),
                                         ('Edge hold', 5), ('Rotate slowly to front', 5)]]
@@ -23,9 +28,9 @@ class Benchmark:
         self.closed = False
         folder = Path('benchmarks')
         folder.mkdir(exist_ok=True)
-        self.path = folder / ('benchmark_v2_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.csv')
+        self.path = folder / ('benchmark_comparison_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.csv')
         self.file = self.path.open('w', newline='', encoding='utf-8')
-        self.writer = csv.DictWriter(self.file, fieldnames=['phase','expected','elapsed_ms','predicted','hands','orientation','score','classification_ms','detection_ms','observation_ms','frame_interval_ms','label_switch'])
+        self.writer = csv.DictWriter(self.file, fieldnames=['phase','expected','elapsed_ms','predicted','hands','orientation','score','classification_ms','detection_ms','observation_ms','frame_interval_ms','label_switch','temporal_predicted','temporal_score','temporal_ms','temporal_switch','thumb_reference_angle','thumb_palm_gap','thumb_ip','thumb_direction','thumb_index_gap'])
         self.writer.writeheader()
 
     def update(self, now, hands, detection_ms, observation_ms):
@@ -38,6 +43,16 @@ class Benchmark:
         label = hand.label if hand else ('No hand' if not hands else 'Multiple hands')
         f = hand.features.get('image3d') if hand else None
         angle = getattr(f, 'palm_orientation', None)
+        start_ns = perf_counter_ns()
+        raw = hand.adaptive_score if hand else None
+        if raw is None or f is None:
+            self.temporal.reset()
+            filtered = None
+            temporal_label = label
+        else:
+            filtered = self.temporal.update(now, raw, angle, f.thumb_reference_angle, f.thumb_palm_gap)
+            temporal_label = self.temporal.classify(self.margin)
+        temporal_ms = (perf_counter_ns()-start_ns)/1e6
         front = angle is not None and angle <= 25
         edge = angle is not None and angle >= 65
         rotating = phase.startswith('Rotate')
@@ -70,10 +85,12 @@ class Benchmark:
         finished = (reached or recorded >= 15000) if rotating else recorded >= duration*1000
         if finished:
             if rotating and not reached:
+                self.aborted = True
                 print(f'Rotation target not reached: {expected} / {phase}')
             self.index += 1
             self.start = self.ready_since = self.record_start = self.target_since = None
             self.previous = None
+            self.previous_temporal = None
             self.file.flush()
             if self.index == len(self.plan):
                 self.done = True
@@ -87,10 +104,15 @@ class Benchmark:
                    classification_ms=hand.classification_ms if hand else None,
                    detection_ms=detection_ms, observation_ms=observation_ms,
                    frame_interval_ms=now-prev[0] if prev else None,
-                   label_switch=int(label != prev[1]) if prev else 0)
+                   label_switch=int(label != prev[1]) if prev else 0,
+                   temporal_predicted=temporal_label, temporal_score=filtered,
+                   temporal_ms=temporal_ms,
+                   temporal_switch=int(temporal_label != self.previous_temporal) if prev else 0,
+                   **{key:getattr(f,key,None) for key in ('thumb_reference_angle','thumb_palm_gap','thumb_ip','thumb_direction','thumb_index_gap')})
         self.writer.writerow(row)
         self.rows.append(row)
         self.previous = (now,label)
+        self.previous_temporal = temporal_label
         return f'{self.index+1}/8 {expected} | {phase} | angle {angle if angle is None else round(angle)} | {recorded/1000:.1f}s'
 
     def close(self):
@@ -106,6 +128,8 @@ class Benchmark:
                 continue
             n = len(rows)
             correct = sum(r['predicted']==r['expected'] for r in rows)
+            temporal_correct = sum(r['temporal_predicted']==r['expected'] for r in rows)
+            print(f'{name} temporal: {temporal_correct}/{n} correct ({100*temporal_correct/n:.1f}%), switches {sum(r["temporal_switch"] for r in rows)}, mean extra time {mean(r["temporal_ms"] for r in rows):.3f} ms')
             counts = Counter(r['predicted'] for r in rows)
             intervals = [r['frame_interval_ms'] for r in rows if r['frame_interval_ms'] is not None]
             times = [r['classification_ms'] for r in rows if r['classification_ms'] is not None]
