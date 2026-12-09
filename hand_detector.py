@@ -51,6 +51,7 @@ def parser():
     cli.add_argument("--adaptive", type=Path, metavar="CSV",
                      help="enable experimental Image3D classifier using training CSV")
     cli.add_argument("--adaptive-margin", type=float, default=0.0)
+    cli.add_argument("--monitor", action="store_true", help="show live performance metrics")
     return cli
 
 
@@ -87,6 +88,11 @@ def run(args):
         adaptive = AdaptiveClassifier(args.adaptive, margin=args.adaptive_margin)
         args.geometry = "image3d"
 
+    if args.monitor and (args.headless or args.collect):
+        raise ValueError("Monitor requires preview and cannot run with collection")
+    if args.monitor:
+        from gesture.monitor import PerformanceMonitor
+        monitor = PerformanceMonitor()
     speech = Speech(args.speak)
 
     vision = mp.tasks.vision
@@ -170,7 +176,10 @@ def run(args):
                     data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 )
 
+                detection_start = time.perf_counter_ns()
                 result = detector.detect_for_video(image, timestamp)
+                detection_ms = (time.perf_counter_ns() - detection_start) / 1e6
+                observation_start = time.perf_counter_ns()
 
                 height, width = frame.shape[:2]
 
@@ -184,6 +193,7 @@ def run(args):
                     adaptive=adaptive
                 )
 
+                observation_ms = (time.perf_counter_ns() - observation_start) / 1e6
                 labels = [hand.label for hand in hands]
 
                 event = confirmation.update(labels, now)
@@ -250,6 +260,8 @@ def run(args):
                 )
 
                 window_created = True
+                if args.monitor:
+                    monitor.show(cv2, hands, args.geometry, detection_ms, observation_ms)
                 key = cv2.waitKey(1) & 0xFF
 
                 if key == ord("q") or key == 27:
