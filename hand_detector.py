@@ -1,329 +1,366 @@
-import cv2
-import mediapipe as mp
-import time
+"""Run the webcam communicator or replay a constant-frame-rate recording."""
+import argparse
+from dataclasses import asdict
+import json
+import math
 import os
-import numpy as np
+from pathlib import Path
+import sys
+import time
+
+from gesture.communication import Confirmation, Transcript
+from gesture.geometry import calculate_angle
+from gesture.rules import Thresholds
+from gesture.session import PracticeTrial, observe
+from gesture.collector import DataCollector
 
 
-# -------------------- MODEL SETUP --------------------
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    source = cli.add_mutually_exclusive_group()
 
-MODEL_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "hand_landmarker.task"
-)
+    source.add_argument("--camera", type=int, default=0,
+                        help="camera device index (default 0)")
+    source.add_argument("--video",
+                        help="path to a constant-frame-rate video")
 
-if not os.path.exists(MODEL_PATH):
-    raise FileNotFoundError(f"Model not found: {MODEL_PATH}")
+    cli.add_argument("--headless", action="store_true",
+                     help="omit the preview and keyboard controls")
+    cli.add_argument("--trace", action="store_true",
+                     help="emit one JSON object per frame to stdout")
+    cli.add_argument("--geometry",
+                     choices=["2d", "image3d", "world3d"],
+                     default="2d")
+    cli.add_argument("--model", type=Path,
+                     default=Path(__file__).with_name("hand_landmarker.task"))
+    cli.add_argument("--hold-ms", type=int, default=500)
+    cli.add_argument("--release-ms", type=int, default=350)
+    cli.add_argument("--max-gap-ms", type=int, default=250)
 
-BaseOptions = mp.tasks.BaseOptions
-HandLandmarker = mp.tasks.vision.HandLandmarker
-HandLandmarkerOptions = mp.tasks.vision.HandLandmarkerOptions
-RunningMode = mp.tasks.vision.RunningMode
+    for name, value in asdict(Thresholds()).items():
+        cli.add_argument("--" + name.replace("_", "-"),
+                         type=float, default=value)
 
-options = HandLandmarkerOptions(
-    base_options=BaseOptions(model_asset_path=MODEL_PATH),
-    running_mode=RunningMode.VIDEO,
-    num_hands=2,
-)
+    cli.add_argument("--phrases",
+                     help="JSON file overriding gesture-to-phrase mappings")
+    cli.add_argument("--speak", action="store_true",
+                     help="enable optional local speech")
+    cli.add_argument("--collect", action="store_true",
+                     help="enable guided dataset collection")
+
+    cli.add_argument("--adaptive", type=Path, metavar="CSV",
+                     help="enable experimental Image3D classifier using training CSV")
+    cli.add_argument("--adaptive-margin", type=float, default=0.0)
+    cli.add_argument("--monitor", action="store_true", help="show live performance metrics")
+    cli.add_argument("--benchmark", action="store_true", help="guided live benchmark")
+    return cli
 
 
-# -------------------- ANGLE FUNCTION --------------------
+def run(args):
+    import cv2
+    import mediapipe as mp
 
-def calculate_angle(A, B, C):
-    A = np.array(A)
-    B = np.array(B)
-    C = np.array(C)
+    from gesture.interface import Speech, draw, load_phrases
 
-    vector1 = A - B
-    vector2 = C - B
+    limits = Thresholds(**{
+        key: getattr(args, key)
+        for key in asdict(Thresholds())
+    })
 
-    length1 = np.linalg.norm(vector1)
-    length2 = np.linalg.norm(vector2)
-
-    if length1 == 0 or length2 == 0:
-        return None
-
-    dot_product = np.dot(vector1, vector2)
-
-    cosine_value = dot_product / (length1 * length2)
-    angle_rad = np.arccos(
-        np.clip(cosine_value, -1.0, 1.0)
+    confirmation = Confirmation(
+        args.hold_ms,
+        args.release_ms,
+        args.max_gap_ms
     )
 
-    return np.degrees(angle_rad)
+    transcript = Transcript(load_phrases(args.phrases))
 
+    if not args.model.is_file():
+        raise ValueError(f"Missing MediaPipe task bundle: {args.model}")
 
-# -------------------- TRIAL SETTINGS --------------------
+    if args.collect and (args.headless or args.video or args.trace):
+        raise ValueError("Collection requires a live camera preview without trace mode")
 
-COUNTDOWN_SECONDS = 3
-TIMEOUT_SECONDS = 2
+    if args.benchmark and (args.headless or args.video or args.collect or args.trace or args.adaptive is None):
+        raise ValueError("Benchmark requires adaptive mode and live preview")
+    adaptive = None
+    if args.adaptive is not None:
+        if args.collect:
+            raise ValueError("Use collection and adaptive modes separately")
+        from gesture.adaptive import AdaptiveClassifier
+        adaptive = AdaptiveClassifier(args.adaptive, margin=args.adaptive_margin)
+        args.geometry = "image3d"
 
-trial_active = False
-countdown_start = None
-trial_start = None
-trial_done = False
+    if args.monitor and (args.headless or args.collect):
+        raise ValueError("Monitor requires preview and cannot run with collection")
+    if args.monitor:
+        from gesture.monitor import PerformanceMonitor
+        monitor = PerformanceMonitor()
+    speech = Speech(args.speak)
 
-print_measurements_next_frame = False
+    vision = mp.tasks.vision
 
+    options = vision.HandLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(
+            model_asset_path=str(args.model)
+        ),
+        running_mode=vision.RunningMode.VIDEO,
+        num_hands=2,
+    )
 
-# -------------------- WEBCAM --------------------
+    connections = vision.HandLandmarksConnections.HAND_CONNECTIONS
 
-camera = cv2.VideoCapture(0)
+    source = args.video if args.video is not None else args.camera
+    camera = cv2.VideoCapture(source)
 
-if not camera.isOpened():
-    raise RuntimeError("Could not open webcam.")
+    index = 0
+    previous_ms = -1
+    trial = None
+    trial_text = ""
+    diagnostics = False
+    window_created = False
 
-connections = (
-    mp.tasks.vision.HandLandmarksConnections.HAND_CONNECTIONS
-)
+    collector = None
+    collection_text = ""
+    benchmark = None
 
-try:
-    with HandLandmarker.create_from_options(options) as detector:
-
-        while True:
-            success, frame = camera.read()
-
-            if not success:
-                print("Couldn't read a frame!")
-                break
-
-            height, width, _ = frame.shape
-
-            # OpenCV uses BGR; MediaPipe expects RGB.
-            rgb_frame = cv2.cvtColor(
-                frame, cv2.COLOR_BGR2RGB
+    try:
+        if not camera.isOpened():
+            raise RuntimeError(
+                f"Cannot open {source!r}. Check camera or video."
             )
 
-            mp_image = mp.Image(
-                image_format=mp.ImageFormat.SRGB,
-                data=rgb_frame
+        if (
+            not args.headless
+            and sys.platform.startswith("linux")
+            and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+        ):
+            raise RuntimeError(
+                "No display session. Use --headless or run from a desktop."
             )
 
-            timestamp_ms = int(time.perf_counter() * 1000)
+        fps = camera.get(cv2.CAP_PROP_FPS) if args.video else None
 
-            result = detector.detect_for_video(
-                mp_image, timestamp_ms
+        if args.video and (
+            not math.isfinite(fps) or not 0 < fps <= 1000
+        ):
+            raise ValueError(
+                "Replay requires a valid frame rate of at most 1000 FPS"
             )
 
-            # Store measurements for optional terminal output.
-            measurement_data = []
+        # Initialize only when collection mode is enabled.
+        if args.collect:
+            collector = DataCollector()
+            collection_text = collector.prompt()
 
-            # -------------------- TRIAL TIMER --------------------
+        if args.benchmark:
+            from gesture.benchmark import Benchmark
+            benchmark = Benchmark(margin=args.adaptive_margin)
 
-            if trial_active and not trial_done:
-                countdown_elapsed = (
-                    time.perf_counter() - countdown_start
+        with vision.HandLandmarker.create_from_options(options) as detector:
+
+            while True:
+                success, frame = camera.read()
+
+                if not success:
+                    if args.video and index:
+                        break
+
+                    raise RuntimeError(
+                        f"Could not read frame {index} from {source!r}."
+                    )
+
+                now = (
+                    round(index * 1000 / fps)
+                    if args.video
+                    else time.monotonic_ns() // 1_000_000
                 )
 
-                if countdown_elapsed < COUNTDOWN_SECONDS:
-                    remaining = (
-                        COUNTDOWN_SECONDS - countdown_elapsed
+                timestamp = max(now, previous_ms + 1)
+                previous_ms = timestamp
+
+                image = mp.Image(
+                    image_format=mp.ImageFormat.SRGB,
+                    data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                )
+
+                detection_start = time.perf_counter_ns()
+                result = detector.detect_for_video(image, timestamp)
+                detection_ms = (time.perf_counter_ns() - detection_start) / 1e6
+                observation_start = time.perf_counter_ns()
+
+                height, width = frame.shape[:2]
+
+                hands = observe(
+                    result,
+                    width,
+                    height,
+                    args.geometry,
+                    limits,
+                    diagnostics or collector is not None,
+                    adaptive=adaptive
+                )
+
+                observation_ms = (time.perf_counter_ns() - observation_start) / 1e6
+                labels = [hand.label for hand in hands]
+
+                event = confirmation.update(labels, now) if benchmark is None else None
+                phrase = transcript.confirm(event) if event else None
+
+                speech.check()
+
+                if phrase:
+                    speech.speak(phrase)
+
+                    if not args.trace:
+                        print(f"{event}: {phrase}", flush=True)
+
+                if args.trace:
+                    print(
+                        json.dumps(
+                            dict(
+                                frame=index,
+                                time_ms=now,
+                                labels=labels,
+                                event=event,
+                                phrase=phrase
+                            ),
+                            ensure_ascii=False
+                        ),
+                        flush=True
                     )
 
-                    cv2.putText(
-                        frame,
-                        f"Get ready: {int(remaining) + 1}",
-                        (200, 80),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        1.5,
-                        (0, 255, 255),
-                        3
+                if diagnostics:
+                    print(
+                        [hand.features for hand in hands]
+                        or "No hand to measure",
+                        file=sys.stderr
                     )
 
-                else:
-                    if trial_start is None:
-                        trial_start = time.perf_counter()
-                        print("GO! Change your hand pose!")
+                    diagnostics = False
 
-                    elapsed = time.perf_counter() - trial_start
+                if trial:
+                    trial_text = trial.update(now, labels, event)
 
-                    if len(result.hand_landmarks) > 0:
-                        print(
-                            f"Hand detected: {elapsed:.3f} seconds"
-                        )
-                        trial_done = True
+                    if trial.done:
+                        trial = None
 
-                    elif elapsed >= TIMEOUT_SECONDS:
-                        print(
-                            "Detection failed: timeout after "
-                            f"{TIMEOUT_SECONDS} seconds"
-                        )
-                        trial_done = True
+                index += 1
 
-            # -------------------- PROCESS HANDS --------------------
+                if args.headless:
+                    continue
 
-            if len(result.hand_landmarks) == 0:
-                cv2.putText(
+                display_text = trial_text
+                if benchmark is not None:
+                    display_text = benchmark.update(now, hands, detection_ms, observation_ms)
+                    if benchmark.done:
+                        break
+
+                if collector is not None:
+                    display_text = collection_text
+                    size = collector.hand_size(hands)
+
+                    if size is not None:
+                        display_text += f" | {size:.0f}px"
+                draw(
                     frame,
-                    "Gesture: No hand",
-                    (10, 35),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.8,
-                    (0, 255, 255),
-                    2
+                    hands,
+                    connections,
+                    confirmation.status,
+                    transcript.messages,
+                    display_text
                 )
 
-            for hand_index, hand in enumerate(
-                result.hand_landmarks
-            ):
-                points = []
-                points_3d = []
+                window_created = True
+                if args.monitor:
+                    monitor.show(cv2, hands, args.geometry, detection_ms, observation_ms)
+                key = cv2.waitKey(1) & 0xFF
 
-                for landmark in hand:
-                    x = int(landmark.x * width)
-                    y = int(landmark.y * height)
+                if key == ord("q") or key == 27:
+                    break
 
-                    points.append((x, y))
+                # Capture a dataset sample.
+                if collector is not None:
 
-                    points_3d.append((
-                        landmark.x * width,
-                        landmark.y * height,
-                        landmark.z * width
-                    ))
+                    if key == ord(" "):
+                        collection_text = collector.capture(hands)
 
-                    cv2.circle(
-                        frame, (x, y), 5, (0, 255, 0), -1
+                    elif key == ord("1"):
+                        collection_text = collector.select_gesture(
+                            "Open Palm"
+                        )
+
+                    elif key == ord("2"):
+                        collection_text = collector.select_gesture(
+                            "Four Fingers"
+                        )
+
+                    elif key == ord("r"):
+                        collection_text = collector.cycle_rotation()
+
+                    elif key == ord("d"):
+                        collection_text = collector.toggle_distance()
+
+                    elif key == ord("n"):
+                        collection_text = collector.next_condition()
+
+                    elif key == ord("z"):
+                        collection_text = collector.undo()
+
+                    elif key == ord("m"):
+                        diagnostics = True
+
+                elif key == ord("m"):
+                    diagnostics = True
+
+                elif key == ord("-"):
+                    trial = PracticeTrial(now, args.hold_ms)
+
+                elif key in (ord("c"), ord("u")):
+
+                    if key == ord("c"):
+                        transcript.clear()
+                    else:
+                        transcript.undo()
+
+                    speech.stop()
+
+                    print(
+                        "Text:",
+                        " ".join(transcript.messages) or "(empty)",
+                        file=sys.stderr
                     )
 
-                # Four finger joint angles (2D).
-                finger_angles = {
-                    "Index": calculate_angle(
-                        points[5], points[6], points[7]
-                    ),
-                    "Middle": calculate_angle(
-                        points[9], points[10], points[11]
-                    ),
-                    "Ring": calculate_angle(
-                        points[13], points[14], points[15]
-                    ),
-                    "Pinky": calculate_angle(
-                        points[17], points[18], points[19]
-                    )
-                }
+    except cv2.error as error:
+        raise RuntimeError(
+            f"OpenCV capture or display failed: {error}"
+        ) from error
 
-                # Experimental measurements.
-                index_angle_3d = calculate_angle(
-                    points_3d[5],
-                    points_3d[6],
-                    points_3d[7]
-                )
+    finally:
+        if benchmark is not None:
+            benchmark.close()
+        camera.release()
+        speech.stop()
 
-                index_angle_2 = calculate_angle(
-                    points[6], points[7], points[8]
-                )
+        if window_created:
+            cv2.destroyAllWindows()
 
-                index_base_angle = calculate_angle(
-                    points[0], points[5], points[6]
-                )
 
-                thumb_angle = calculate_angle(
-                    points[2], points[3], points[4]
-                )
+def main(argv=None):
+    args = parser().parse_args(argv)
 
-                thumb_direction_angle = calculate_angle(
-                    points_3d[4],
-                    points_3d[2],
-                    points_3d[9]
-                )
+    try:
+        run(args)
 
-                # Thumb-tip to index-tip distance,
-                # normalized by palm width.
-                thumb_index_distance = np.linalg.norm(
-                    np.array(points[4]) - np.array(points[8])
-                )
+    except KeyboardInterrupt:
+        return 0
 
-                palm_width = np.linalg.norm(
-                    np.array(points[5]) - np.array(points[17])
-                )
+    except (OSError, ValueError, RuntimeError, ImportError) as error:
+        print(f"Hand tracker: {error}", file=sys.stderr)
+        return 1
 
-                normalized_distance = None
+    return 0
 
-                if palm_width > 0:
-                    normalized_distance = (
-                        thumb_index_distance / palm_width
-                    )
 
-                # -------------------- CLASSIFIER --------------------
-
-                threshold = 120
-                straight_fingers = sum(
-                    angle is not None and angle > threshold
-                    for angle in finger_angles.values()
-                )
-
-                # Keep the current rules unchanged for now.
-                if straight_fingers >= 3:
-                    gesture = "Open Palm"
-                elif straight_fingers <= 1:
-                    gesture = "Fist"
-                else:
-                    gesture = "Other"
-
-                # Only the prediction is displayed.
-                cv2.putText(
-                    frame,
-                    f"Gesture: {gesture}",
-                    (10, 35 + hand_index * 35),
-                    cv2.FONT_HERSHEY_SIMPLEX,
-                    0.8,
-                    (0, 255, 0),
-                    2
-                )
-
-                # Draw hand connections.
-                for connection in connections:
-                    start = points[connection.start]
-                    end = points[connection.end]
-
-                    cv2.line(
-                        frame, start, end, (255, 0, 0), 2
-                    )
-
-                # Save this hand's measurements for the M key.
-                measurement_data.append({
-                    "hand": hand_index + 1,
-                    "finger_angles": finger_angles,
-                    "straight_fingers": straight_fingers,
-                    "normalized_thumb_distance": normalized_distance,
-                    "thumb_direction_angle_3d": thumb_direction_angle,
-                    "thumb_angle_2d": thumb_angle,
-                    "index_angle_3d": index_angle_3d,
-                    "index_angle_2": index_angle_2,
-                    "index_base_angle": index_base_angle,
-                    "gesture": gesture
-                })
-
-            # Print measurements once when requested.
-            if print_measurements_next_frame:
-                if measurement_data:
-                    for data in measurement_data:
-                        print("\n--- Hand Measurements ---")
-
-                        for name, value in data.items():
-                            print(f"{name}: {value}")
-                else:
-                    print("No hand detected to measure.")
-
-                print_measurements_next_frame = False
-
-            cv2.imshow("Hand Landmark Tracker", frame)
-
-            key = cv2.waitKey(1) & 0xFF
-
-            if key == ord("-"):
-                if not trial_active or trial_done:
-                    trial_active = True
-                    countdown_start = time.perf_counter()
-                    trial_start = None
-                    trial_done = False
-                    print("Trial started! Get ready...")
-
-            elif key == ord("m"):
-                print_measurements_next_frame = True
-
-            elif key == ord("q"):
-                break
-
-finally:
-    camera.release()
-    cv2.destroyAllWindows()
+if __name__ == "__main__":
+    sys.exit(main())
