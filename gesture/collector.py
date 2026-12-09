@@ -1,4 +1,3 @@
-
 import csv
 from pathlib import Path
 from datetime import datetime
@@ -27,18 +26,12 @@ class DataCollector:
         self.rows = []
         self.counts = Counter()
 
-        self.conditions = list(product(
-            self.GESTURES,
-            self.ROTATIONS,
-            self.DISTANCES
-        ))
+        self.conditions = list(product(self.GESTURES, self.ROTATIONS, self.DISTANCES))
 
         folder = Path("datasets")
         folder.mkdir(exist_ok=True)
 
-        timestamp = datetime.now().strftime(
-            "%Y%m%d_%H%M%S_%f"
-        )
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
 
         self.path = folder / f"gesture_v2_{timestamp}.csv"
 
@@ -60,7 +53,8 @@ class DataCollector:
             "thumb_index_gap",
             "thumb_palm_gap",
             "spread",
-            "thumb_reference_angle"
+            "thumb_reference_angle",
+            "palm_orientation",
         ]
 
         self.save()
@@ -69,18 +63,11 @@ class DataCollector:
 
     @property
     def condition(self):
-        return (
-            self.gesture,
-            self.rotation,
-            self.distance
-        )
+        return (self.gesture, self.rotation, self.distance)
 
     @property
     def complete(self):
-        return all(
-            self.counts[c] >= self.target
-            for c in self.conditions
-        )
+        return all(self.counts[c] >= self.target for c in self.conditions)
 
     @property
     def total(self):
@@ -90,14 +77,9 @@ class DataCollector:
 
         temporary = self.path.with_suffix(".tmp")
 
-        with temporary.open(
-            "w", newline="", encoding="utf-8"
-        ) as file:
+        with temporary.open("w", newline="", encoding="utf-8") as file:
 
-            writer = csv.DictWriter(
-                file,
-                fieldnames=self.columns
-            )
+            writer = csv.DictWriter(file, fieldnames=self.columns)
 
             writer.writeheader()
             writer.writerows(self.rows)
@@ -125,18 +107,13 @@ class DataCollector:
 
         index = self.ROTATIONS.index(self.rotation)
 
-        self.rotation = self.ROTATIONS[
-            (index + 1) % len(self.ROTATIONS)
-        ]
+        self.rotation = self.ROTATIONS[(index + 1) % len(self.ROTATIONS)]
 
         return self.prompt()
 
     def toggle_distance(self):
 
-        self.distance = (
-            "Far" if self.distance == "Near"
-            else "Near"
-        )
+        self.distance = "Far" if self.distance == "Near" else "Near"
 
         return self.prompt()
 
@@ -144,11 +121,9 @@ class DataCollector:
 
         index = self.conditions.index(self.condition)
 
-        self.gesture, self.rotation, self.distance = (
-            self.conditions[
-                (index + 1) % len(self.conditions)
-            ]
-        )
+        self.gesture, self.rotation, self.distance = self.conditions[
+            (index + 1) % len(self.conditions)
+        ]
 
         return self.prompt()
 
@@ -173,10 +148,7 @@ class DataCollector:
 
         for mode in self.MODES:
 
-            features = (
-                hands[0].features.get(mode)
-                if hands else None
-            )
+            features = hands[0].features.get(mode) if hands else None
 
             row = {
                 "sample_id": self.sample_id,
@@ -187,11 +159,11 @@ class DataCollector:
                 "geometry": mode,
                 "valid": int(features is not None),
                 "status": (
-                    "ok" if features is not None
-                    else "invalid_features" if hands
-                    else "no_hand"
+                    "ok"
+                    if features is not None
+                    else "invalid_features" if hands else "no_hand"
                 ),
-                "hand_size_px": size
+                "hand_size_px": size,
             }
 
             if features is not None:
@@ -215,16 +187,9 @@ class DataCollector:
         last = self.rows[-1]
         last_id = last["sample_id"]
 
-        condition = (
-            last["gesture"],
-            last["rotation"],
-            last["distance"]
-        )
+        condition = (last["gesture"], last["rotation"], last["distance"])
 
-        self.rows = [
-            row for row in self.rows
-            if row["sample_id"] != last_id
-        ]
+        self.rows = [row for row in self.rows if row["sample_id"] != last_id]
 
         self.counts[condition] -= 1
 

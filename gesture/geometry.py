@@ -18,6 +18,7 @@ class Features:
     thumb_palm_gap: float
     spread: float
     thumb_reference_angle: float = 0.0
+    palm_orientation: float | None = None
 
 
 def calculate_angle(a, b, c):
@@ -81,6 +82,22 @@ def extract(points):
 
     cosine = np.dot(A, B) / magnitude
     thumb_reference_angle = float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
+    # Experimental palm orientation
+    palm_orientation = None
+
+    if p.shape[1] == 3:
+        palm_A = p[5] - p[0]
+        palm_B = p[17] - p[0]
+
+        N = np.cross(palm_A, palm_B)
+        normal_magnitude = np.linalg.norm(N)
+
+        if normal_magnitude > 1e-9:
+            cos_theta = abs(N[2]) / normal_magnitude
+
+            palm_orientation = float(
+                np.degrees(np.arccos(np.clip(cos_theta, 0.0, 1.0)))
+            )
     if None in (*pip, *dip, base, ip, direction):
         return None
     return Features(
@@ -93,6 +110,7 @@ def extract(points):
         distance(4, 9),
         distance(8, 12),
         thumb_reference_angle,
+        palm_orientation,
     )
 
 
