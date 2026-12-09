@@ -1,4 +1,5 @@
 """Measurements in pixel-scaled image space or estimated 3D space."""
+
 from dataclasses import dataclass
 import math
 
@@ -16,6 +17,7 @@ class Features:
     thumb_index_gap: float
     thumb_palm_gap: float
     spread: float
+    thumb_reference_angle: float = 0.0
 
 
 def calculate_angle(a, b, c):
@@ -58,19 +60,40 @@ def extract(points):
     # Use palm-width units before checking bone lengths, across image sizes.
     p = (p - p[0]) / width
     bases = (5, 9, 13, 17)
-    bones = [(start, start + 1) for base in (1, *bases)
-             for start in range(base, base + 3)]
+    bones = [
+        (start, start + 1) for base in (1, *bases) for start in range(base, base + 3)
+    ]
     if any(distance(i, j) < 0.015 for i, j in bones):
         return None
-    pip = tuple(calculate_angle(*p[i:i+3]) for i in bases)
-    dip = tuple(calculate_angle(*p[i+1:i+4]) for i in bases)
+    pip = tuple(calculate_angle(*p[i : i + 3]) for i in bases)
+    dip = tuple(calculate_angle(*p[i + 1 : i + 4]) for i in bases)
     base = calculate_angle(*p[[0, 5, 6]])
     ip = calculate_angle(*p[[2, 3, 4]])
     direction = calculate_angle(*p[[4, 2, 9]])
+    # Experimental thumb-to-palm reference angle
+    A = p[4] - p[2]
+    B = p[5] - p[0]
+
+    magnitude = np.linalg.norm(A) * np.linalg.norm(B)
+
+    if magnitude <= 1e-9:
+        return None
+
+    cosine = np.dot(A, B) / magnitude
+    thumb_reference_angle = float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
     if None in (*pip, *dip, base, ip, direction):
         return None
-    return Features(pip, dip, base, ip, direction, distance(4, 8),
-                    distance(4, 9), distance(8, 12))
+    return Features(
+        pip,
+        dip,
+        base,
+        ip,
+        direction,
+        distance(4, 8),
+        distance(4, 9),
+        distance(8, 12),
+        thumb_reference_angle,
+    )
 
 
 def image_points(landmarks, width, height, depth=False):
