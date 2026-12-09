@@ -52,6 +52,7 @@ def parser():
                      help="enable experimental Image3D classifier using training CSV")
     cli.add_argument("--adaptive-margin", type=float, default=0.0)
     cli.add_argument("--monitor", action="store_true", help="show live performance metrics")
+    cli.add_argument("--benchmark", action="store_true", help="guided live benchmark")
     return cli
 
 
@@ -80,6 +81,8 @@ def run(args):
     if args.collect and (args.headless or args.video or args.trace):
         raise ValueError("Collection requires a live camera preview without trace mode")
 
+    if args.benchmark and (args.headless or args.video or args.collect or args.trace or args.adaptive is None):
+        raise ValueError("Benchmark requires adaptive mode and live preview")
     adaptive = None
     if args.adaptive is not None:
         if args.collect:
@@ -119,6 +122,7 @@ def run(args):
 
     collector = None
     collection_text = ""
+    benchmark = None
 
     try:
         if not camera.isOpened():
@@ -148,6 +152,10 @@ def run(args):
         if args.collect:
             collector = DataCollector()
             collection_text = collector.prompt()
+
+        if args.benchmark:
+            from gesture.benchmark import Benchmark
+            benchmark = Benchmark()
 
         with vision.HandLandmarker.create_from_options(options) as detector:
 
@@ -196,7 +204,7 @@ def run(args):
                 observation_ms = (time.perf_counter_ns() - observation_start) / 1e6
                 labels = [hand.label for hand in hands]
 
-                event = confirmation.update(labels, now)
+                event = confirmation.update(labels, now) if benchmark is None else None
                 phrase = transcript.confirm(event) if event else None
 
                 speech.check()
@@ -243,6 +251,10 @@ def run(args):
                     continue
 
                 display_text = trial_text
+                if benchmark is not None:
+                    display_text = benchmark.update(now, hands, detection_ms, observation_ms)
+                    if benchmark.done:
+                        break
 
                 if collector is not None:
                     display_text = collection_text
@@ -325,6 +337,8 @@ def run(args):
         ) from error
 
     finally:
+        if benchmark is not None:
+            benchmark.close()
         camera.release()
         speech.stop()
 
