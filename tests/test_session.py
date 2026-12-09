@@ -44,10 +44,25 @@ class SessionTests(unittest.TestCase):
 
 
     def test_speech_fallback_keeps_text_available(self):
-        with patch("shutil.which", return_value=None), redirect_stderr(StringIO()) as output:
+        with patch("shutil.which", return_value=None), \
+                patch("gesture.interface.importlib.util.find_spec", return_value=None), \
+                redirect_stderr(StringIO()) as output:
             speech = Speech(True)
             speech.speak("Hello.")
             self.assertIn("Text is active", output.getvalue())
+
+
+    def test_windows_speech_backend(self):
+        with patch("shutil.which", return_value=None), \
+                patch("gesture.interface.sys.platform", "win32"), \
+                patch("gesture.interface.importlib.util.find_spec", return_value=object()):
+            speech = Speech(True)
+        self.assertIn("pyttsx3.init()", speech.command[-1])
+        with patch("gesture.interface.subprocess.Popen") as launch:
+            speech.speak("Hello.")
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0], speech.command)
+            launch.return_value.stdin.__enter__.return_value.write.assert_called_once_with(b"Hello.\n")
 
     def test_speech_backend_error(self):
         with patch("shutil.which", return_value="/mock/espeak-ng"):

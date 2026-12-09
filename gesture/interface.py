@@ -1,4 +1,5 @@
 """OpenCV preview, editable phrase mapping and optional OS speech."""
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -39,9 +40,16 @@ class Speech:
                 if binary:
                     self.command = [binary, *args]
                     break
+            if not self.command and sys.platform == "win32":
+                if importlib.util.find_spec("pyttsx3") is not None:
+                    self.command = [sys.executable, "-c",
+                                    "import sys, pyttsx3; "
+                                    "engine = pyttsx3.init(); "
+                                    "engine.say(sys.stdin.buffer.read().decode('utf-8')); "
+                                    "engine.runAndWait()"]
             if not self.command:
-                print("Speech unavailable. Install eSpeak NG or use macOS say. Text is active.",
-                      file=sys.stderr)
+                print("Speech unavailable. Install pyttsx3 on Windows, eSpeak NG on Linux, "
+                      "or use macOS say. Text is active.", file=sys.stderr)
 
     def check(self):
         if self.process is None:
