@@ -1,5 +1,12 @@
-# Versions exercised together on CPython 3.12, Linux x86-64.
+
+# Core computer vision dependencies
 numpy==2.5.5
 opencv-contrib-python==5.1.0.95
 mediapipe==1.2.3
+
+# Graphical user interface
+customtkinter
+Pillow
+
+# Windows text-to-speech
 pyttsx3; sys_platform == "win32"
