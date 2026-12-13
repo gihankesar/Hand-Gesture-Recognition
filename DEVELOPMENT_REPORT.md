@@ -1,0 +1,16 @@
+# Hybrid intelligence development record
+
+## A · Audit and baseline
+
+Started from the verified remote main tip `7d6c2ee876ca8e25cfd80de78f6c7c163956759e` on `experimental/hybrid-intelligence`. The prepared checkout was older (`254eaa5`). The working tree was clean. No work on main.
+
+Before editing, `python -m unittest discover -s tests -v` passed **34 tests** in 0.880 s on Linux x86-64, Python 3.12.14, NumPy 2.5.5, MediaPipe 1.2.3 and OpenCV contrib 5.1.0.95. Includes real no-hand video replay. The cloud machine has no /dev/video device or Windows SAPI. The environment supplied the task's Linux shared libraries. CustomTkinter and scikit-learn were installed in the external virtual environment after baseline testing.
+
+- `hand_detector.py` is the camera/replay CLI. It defaults to 2D rules. It also has v2 collection, monitor and benchmark modes. `gui_v1_4.py` is the existing desktop entry point with a recognition thread, a speech process and a fresh Windows pyttsx3 subprocess per phrase. Imports under its main guard limit component reuse.
+- `gesture/session.py` calls the adaptive classifier only after the Open Palm rule succeeds. Four Fingers has no entry in the five-phrase confirmation vocabulary. A two-class result alone cannot safely identify the other poses.
+- `geometry_lab_v2_1.py` measures deviation from a reference, with target compliance determined from Image3D for both views. `evaluate_geometry.py` fits within-recording curves. The original evaluator lacks direct tests. Threshold fitting is duplicated in `evaluate_gestures.py` and `gesture/adaptive.py`.
+- The v2 CSV contains 180 rows for 60 paired captures, two labels and six rotation × distance conditions. Ten 2D rows are invalid. Neither participant/session IDs nor raw points are available. The guided CSV contains 866 paired frames, all marked Right. The separate phase benchmark required for temporal replay in `evaluate_probability.py` and `evaluate_reliability.py` is absent.
+- Reproduced the original evaluation with `python evaluate_gestures.py datasets/gesture_v2_20261209_155757_864396.csv`. At zero margin, continuous fixed/adaptive got 49/55 correct on Image3D and 48/47 on World3D, each out of 60. The test holds out one condition at a time. This is a two-label feature experiment without the live rule gate.
+- Reproduced both passes of `evaluate_geometry.py` including `--target-only`. At 90° sideways, mean local RMS was 2.9703 Image3D and 0.4033 World3D (121 pairs). At 45° sideways only 76 of 122 pairs met the guide. Treat the frames as repeated measurements in one recording. No participant-independent inference.
+
+Decision: preserve stable entry points. Compare fixed representations before choosing fusion. Keep the experimental GUI usable without any training file. Collect independent poses with group IDs before drawing conclusions about deployment.
