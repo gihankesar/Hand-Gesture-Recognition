@@ -18,3 +18,7 @@ Decision: preserve stable entry points. Compare fixed representations before cho
 ## B · Statistical modelling
 
 Added paired finite-value filtering, undefined-result handling and batch gradient descent. On the 365 stationary/sideways World3D frames the fitted local line is approximately 0.03085 + 0.004204 × relative tilt. Descent agrees with least squares within 1e-10 absolute tolerance. The linear/quadratic in-sample R² values are 0.942/0.973 World3D and 0.965/0.988 Image3D. Three pose regions dominate the fit. Do not extrapolate these curves or treat them as classifier weights. The original summary CSV and two-class console results matched after refactoring. Five new statistics tests passed.
+
+## C · Paired geometry
+
+`evaluate_selection.py` joins by condition, elapsed time and hand. Mean local RMS in palm widths across 866 paired frames was 0.66753 Image3D, 0.17516 World3D and 0.30885 switching at 45° of absolute Image3D basis tilt. For 818 on-target pairs the means were 0.62677, 0.16737 and 0.25245. The switch is an illustrative hypothesis. The new rule default prefers World3D and can fall back to a usable image view. Learned feature vectors require their specified inputs. Four paired-view tests passed.
