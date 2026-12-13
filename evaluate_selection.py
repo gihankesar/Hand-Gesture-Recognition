@@ -9,7 +9,7 @@ import numpy as np
 from gesture.views import MODES, preferred
 
 
-def compare(rows, target_only=False):
+def paired_errors(rows, target_only=False):
     pairs = {}
     for row in rows:
         if row["valid"] != "1" or (target_only and row["target_ok"] != "1"):
@@ -20,16 +20,22 @@ def compare(rows, target_only=False):
         if mode in pair:
             raise ValueError(f"Duplicate view for {key}")
         pair[mode] = row
-    errors = []
     for pair in pairs.values():
         if not all(mode in pair for mode in MODES):
             continue
-        angle = float(pair["image3d"]["tilt_deg"])
-        if not 0 <= angle <= 90:
+        try:
+            angle = float(pair["image3d"]["tilt_deg"])
+            if not 0 <= angle <= 90:
+                continue
+            values = [float(pair[m]["local_rms"]) for m in (*MODES, preferred(angle))]
+        except (ValueError, TypeError, KeyError):
             continue
-        values = [float(pair[m]["local_rms"]) for m in (*MODES, preferred(angle))]
         if all(math.isfinite(x) and x >= 0 for x in values):
-            errors.append(values)
+            yield pair["image3d"]["condition"], angle, values
+
+
+def compare(rows, target_only=False):
+    errors = [v for _, _, v in paired_errors(rows, target_only)]
     if not errors:
         raise ValueError("No usable pairs")
     return len(errors), np.mean(errors, axis=0)
@@ -47,3 +53,10 @@ if __name__ == "__main__":
             f"{count} pairs, target only={target_only}, mean local RMS",
             {m: round(float(v), 5) for m, v in zip((*MODES, "auto"), means)},
         )
+    for condition in dict.fromkeys(row["condition"] for row in rows):
+        angles = [a for name, a, _ in paired_errors(rows) if name == condition]
+        if angles:
+            switched = sum(preferred(a) == "world3d" for a in angles)
+            print(
+                f"{condition} | Image3D tilt {np.mean(angles):.1f} deg | World3D selected {switched}/{len(angles)}"
+            )

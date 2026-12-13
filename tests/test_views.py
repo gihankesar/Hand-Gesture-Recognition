@@ -68,7 +68,8 @@ class ViewTests(unittest.TestCase):
             )
             for m, r in [("image3d", 1), ("world3d", 0.3)]
         ]
-        n, means = compare(rows[::-1])
+        invalid = [{**row, "elapsed_s": "2", "local_rms": "broken"} for row in rows]
+        n, means = compare(rows[::-1] + invalid)
         self.assertEqual(n, 1)
         np.testing.assert_allclose(means, [1, 0.3, 0.3])
         with self.assertRaises(ValueError):

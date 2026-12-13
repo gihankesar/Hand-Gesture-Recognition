@@ -64,10 +64,10 @@ def gradient_descent(x, y, rate=0.1, steps=500):
 
 
 def improvement(baseline, local):
-    b, l = pairs([baseline], [local])
-    if not len(b) or b[0] <= 0 or l[0] < 0:
+    base_values, local_values = pairs([baseline], [local])
+    if not len(base_values) or base_values[0] <= 0 or local_values[0] < 0:
         return np.nan
-    return float(100 * (1 - l[0] / b[0]))
+    return float(100 * (1 - local_values[0] / base_values[0]))
 
 
 def coverage(rows):

@@ -97,3 +97,39 @@ class RecordTests(unittest.TestCase):
         new.capture([hand()])
         with self.assertRaises(ValueError):
             decode({**new.rows[0], "skipped": True})
+
+    def test_guided_camera_keys_and_release(self):
+        import cv2
+        from collect_landmarks import run
+        from gesture.camera import Frame
+
+        def stream(index):
+            for stamp, detected in [
+                (0, True),
+                (100, True),
+                (200, False),
+                (580, False),
+                (620, True),
+                (700, False),
+                (800, False),
+                (900, False),
+            ]:
+                yield Frame(
+                    np.zeros((240, 320, 3), np.uint8),
+                    [hand()] if detected else [],
+                    stamp,
+                    2.0,
+                )
+
+        keys = [32, 32, -1, -1, 32, ord("s"), ord("u"), ord("q")]
+        with (
+            patch("collect_landmarks.frames", stream),
+            patch.object(cv2, "imshow"),
+            patch.object(cv2, "getWindowProperty", return_value=1),
+            patch.object(cv2, "waitKey", side_effect=keys),
+            patch.object(cv2, "destroyAllWindows") as close,
+        ):
+            run(self.guide, 0)
+        close.assert_called_once()
+        self.assertEqual(self.guide.index, 2)
+        self.assertEqual(len(list(read_records([self.path]))), 2)

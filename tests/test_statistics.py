@@ -50,8 +50,8 @@ class StatisticsTests(unittest.TestCase):
         rows = [dict(valid=v, target_ok=t) for v, t in ["10", "11", "01", "00"]]
         self.assertEqual(coverage(rows), 25)
         self.assertTrue(np.isnan(coverage([])))
-        for b, l in [(0, 1), (1, np.nan), (None, 1), (1, -1)]:
-            self.assertTrue(np.isnan(improvement(b, l)))
+        for baseline, local in [(0, 1), (1, np.nan), (None, 1), (1, -1)]:
+            self.assertTrue(np.isnan(improvement(baseline, local)))
         self.assertAlmostEqual(improvement(4, 3), 25)
         self.assertAlmostEqual(improvement(4, 5), -25)
 

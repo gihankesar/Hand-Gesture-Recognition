@@ -140,6 +140,18 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(result["correct"], count)
             self.assertEqual(len(result["folds"]), 6)
 
+    def test_recorded_palm_veto(self):
+        from evaluate_hybrid import palm_check
+
+        path = (
+            Path(__file__).parents[1] / "datasets/gesture_v2_20261209_155757_864396.csv"
+        )
+        with patch("builtins.print"):
+            counts = palm_check(legacy_samples(path)[0], 0.2)
+        self.assertEqual(counts["image3d/rules"], dict(true_palm=30, false_palm=30))
+        self.assertEqual(counts["image3d/guarded"], dict(true_palm=24, false_palm=0))
+        self.assertEqual(counts["world3d/rules"], dict(true_palm=10, false_palm=4))
+
     def test_full_cli_raw_fixture(self):
         with TemporaryDirectory() as folder:
             paths = []

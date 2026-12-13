@@ -5,7 +5,6 @@ import csv
 from pathlib import Path
 import numpy as np
 
-
 from gesture.statistics import coverage, improvement, pearson, regression
 
 
@@ -116,8 +115,8 @@ def main():
     for mode in modes:
         data = np.array(
             [
-                [x, b, l]
-                for m, c, x, b, l in selected
+                [tilt, baseline, local]
+                for m, c, tilt, baseline, local in selected
                 if m == mode and ("stationary" in c.lower() or "sideways" in c.lower())
             ]
         )
