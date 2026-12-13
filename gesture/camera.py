@@ -18,7 +18,7 @@ class Frame:
     detection_ms: float
 
 
-def frames(index):
+def frames(index, *, video=False):
     import mediapipe as mp
 
     vision = mp.tasks.vision
@@ -33,19 +33,32 @@ def frames(index):
     )
     camera = cv2.VideoCapture(index)
     try:
+        if not camera.isOpened() and video:
+            raise RuntimeError(f"Cannot open recording {index}")
         if not camera.isOpened():
             raise RuntimeError(
                 f"Cannot open camera {index}. Check permissions or choose another camera."
             )
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        count = 0
+        if video:
+            fps = camera.get(cv2.CAP_PROP_FPS)
+            if not 0 < fps <= 1000:
+                raise ValueError("Invalid recording frame rate")
+        else:
+            camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         previous = -1
         with vision.HandLandmarker.create_from_options(options) as detector:
             while True:
                 ok, image = camera.read()
+                if not ok and video and count:
+                    return
                 if not ok:
                     raise RuntimeError("Camera disconnected or frame unavailable")
-                now = monotonic_ns() // 1_000_000
+                now = (
+                    round(count * 1000 / fps) if video else monotonic_ns() // 1_000_000
+                )
+                count += 1
                 previous = max(now, previous + 1)
                 rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
                 start = perf_counter_ns()

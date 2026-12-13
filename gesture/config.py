@@ -1,0 +1,47 @@
+"""Shared options for the experimental GUI and file replay."""
+
+from pathlib import Path
+
+from .adaptive import AdaptiveClassifier
+from .engine import Engine
+from .views import MODES
+
+TRAINING = (
+    Path(__file__).resolve().parents[1]
+    / "datasets/gesture_v2_20261209_155757_864396.csv"
+)
+
+
+def add_options(parser):
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--rules-only",
+        action="store_true",
+        help="Disable the bundled Image3D palm check",
+    )
+    group.add_argument(
+        "--model", type=Path, help="Trusted local .joblib model for rule agreement"
+    )
+    parser.add_argument("--geometry", choices=(*MODES, "auto"), default="image3d")
+    parser.add_argument("--phrases", type=Path)
+    parser.add_argument("--hold-ms", type=int, default=500)
+    parser.add_argument("--release-ms", type=int, default=350)
+
+
+def configure(args):
+    model = adaptive = None
+    description = "Rules only"
+    if args.model:
+        from .learning import load_model
+
+        model = load_model(args.model)
+        description = f"Agreement · {model.settings.algorithm} · {model.settings.mode}"
+    elif not args.rules_only:
+        if TRAINING.is_file():
+            adaptive = AdaptiveClassifier(TRAINING, margin=0.2)
+            description = "Rules + palm check"
+        else:
+            description = "Rules only · palm data missing"
+    return Engine(
+        model, args.geometry, args.hold_ms, args.release_ms, adaptive
+    ), description

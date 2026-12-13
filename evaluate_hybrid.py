@@ -13,7 +13,7 @@ from threadpoolctl import threadpool_limits
 
 from evaluate_probability import ProbabilisticClassifier
 from gesture.adaptive import AdaptiveClassifier
-from gesture.decisions import decide
+from gesture.decisions import decide, guard_palm
 from gesture.learning import (
     ALGORITHMS,
     FAMILIES,
@@ -63,10 +63,15 @@ def metrics(actual, predicted):
     )
 
 
-def thumb_predictor(samples, method, margin):
+def thumb_arrays(samples):
     x = np.stack([s.views.image3d.vector("thumb") for s in samples])
     y = np.array([1 if s.label == "Open Palm" else -1 for s in samples])
     theta = np.array([s.views.image3d.features.palm_orientation for s in samples])
+    return x, y, theta
+
+
+def thumb_predictor(samples, method, margin):
+    x, y, theta = thumb_arrays(samples)
     if method == "adaptive":
         model = AdaptiveClassifier.from_arrays(x, y, theta, margin=margin)
         return lambda views: model.classify(views.image3d.features)
@@ -109,6 +114,33 @@ def evaluate(samples, build):
         median_ms=float(np.median(times)),
         p95_ms=float(np.percentile(times, 95)),
     )
+
+
+def palm_check(samples, margin):
+    """Four Fingers is a specific negative control for the Open Palm message."""
+    result = {}
+    for mode in ("image3d", "world3d"):
+        for guarded in (False, True):
+            counts = {"true_palm": 0, "false_palm": 0}
+            for training, validation in folds(samples):
+                adaptive = (
+                    AdaptiveClassifier.from_arrays(
+                        *thumb_arrays(training), margin=margin
+                    )
+                    if guarded
+                    else None
+                )
+                for sample in validation:
+                    rule = decide(sample.views, mode=mode)
+                    d = guard_palm(rule, sample.views, adaptive)
+                    if d.label == "Open Palm":
+                        counts[
+                            "true_palm" if sample.label == "Open Palm" else "false_palm"
+                        ] += 1
+            name = mode + ("/guarded" if guarded else "/rules")
+            result[name] = counts
+            print(name, counts)
+    return result
 
 
 def experiments(samples, legacy, settings):
@@ -207,6 +239,8 @@ def main():
                 settings=[asdict(s) for s in settings],
                 results=results,
             )
+            if args.legacy:
+                report["open_palm_check"] = palm_check(samples, args.margin)
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(
                 json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"

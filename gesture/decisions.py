@@ -41,3 +41,13 @@ def decide(views: Views, model=None, policy="rules", mode="world3d"):
     if rule != learned.label:
         return reject(f"Rules {rule} / model {learned.label}", learned.score, True)
     return Decision(rule, f"Agreement · {selected}", learned.score)
+
+
+def guard_palm(decision, views, adaptive):
+    """Use the old binary model only to veto a candidate Open Palm."""
+    if adaptive is None or decision.label != "Open Palm":
+        return decision
+    score = adaptive.score(views.image3d.features)
+    if score is None or not score > adaptive.margin:
+        return reject("Thumb pose unclear", score)
+    return Decision("Open Palm", "Palm check passed", score)
