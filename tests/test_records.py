@@ -85,3 +85,15 @@ class RecordTests(unittest.TestCase):
         self.assertIsNone(self.guide.condition)
         self.guide.undo()
         self.assertEqual(self.guide.condition, ("Unknown", 90, "far"))
+
+    def test_accessible_skip_resume_and_undo(self):
+        self.guide.skip(640, 480)
+        new = Guide(self.path, "P01", "S01", resume=True)
+        self.assertEqual(new.index, 1)
+        self.assertIsNone(new.rows[0]["image"])
+        self.assertTrue(new.rows[0]["skipped"])
+        new.undo()
+        self.assertEqual(new.index, 0)
+        new.capture([hand()])
+        with self.assertRaises(ValueError):
+            decode({**new.rows[0], "skipped": True})

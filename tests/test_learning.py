@@ -123,6 +123,12 @@ class LearningTests(unittest.TestCase):
         self.assertAlmostEqual(m["known_accuracy"], 1 / 3)
         self.assertIsNone(metrics(["A", "B"], ["A", UNKNOWN])["unknown_recall"])
 
+    def test_unsupported_prediction_counts_as_error(self):
+        result = metrics(["A", "B", UNKNOWN], ["A", "C", "D"])
+        self.assertEqual(result["accuracy"], 1 / 3)
+        self.assertEqual(result["known_accuracy"], 0.5)
+        self.assertEqual(result["false_accepts"], 1)
+
     def test_recorded_benchmarks(self):
         path = (
             Path(__file__).parents[1] / "datasets/gesture_v2_20261209_155757_864396.csv"

@@ -44,6 +44,7 @@ class Record:
     hand: Landmarks
     lighting: str | None = None
     camera: str | None = None
+    skipped: bool = False
 
     @property
     def condition(self):
@@ -68,6 +69,7 @@ class Record:
             image=None if h.image is None else h.image.tolist(),
             world=None if h.world is None else h.world.tolist(),
             status=quality(h),
+            skipped=self.skipped,
         )
 
 
@@ -106,6 +108,11 @@ def decode(row):
     hand = Landmarks(
         parse("image"), parse("world"), row["width"], row["height"], row["handedness"]
     )
+    skipped = row.get("skipped", False)
+    if type(skipped) is not bool or (
+        skipped and (hand.image is not None or hand.world is not None)
+    ):
+        raise ValueError("A skipped prompt cannot have landmarks")
     if row["status"] != quality(hand):
         raise ValueError("Recorded quality does not match landmarks")
     return Record(
@@ -119,6 +126,7 @@ def decode(row):
         hand,
         row.get("lighting"),
         row.get("camera"),
+        skipped,
     )
 
 
@@ -189,7 +197,7 @@ class Guide:
                     raise ValueError("Session or capture plan mismatch")
                 row = record.encode()
                 self.rows.append(row)
-                self.index += self.complete_pair(row)
+                self.index += self.advanced(row)
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.touch(exist_ok=False)
@@ -202,33 +210,47 @@ class Guide:
     def condition(self):
         return self.plan[self.index] if self.index < len(self.plan) else None
 
+    @classmethod
+    def advanced(cls, row):
+        return row["skipped"] or cls.complete_pair(row)
+
     def prompt(self):
         if self.condition is None:
-            return f"Done! {self.index} pairs. U to undo or Q to exit."
+            count = sum(self.complete_pair(row) for row in self.rows)
+            return f"Done! {count} pairs. U to undo or Q to exit."
         gesture, angle, distance = self.condition
         return f"{self.index}/{len(self.plan)} complete   |   {gesture}   {angle} deg   {distance}"
 
     def capture(self, hands):
         if len(hands) != 1 or self.condition is None:
             raise ValueError("One detected hand and an active prompt required")
+        return self._record(hands[0], False)
+
+    def skip(self, width, height):
+        """Respect an uncomfortable or inaccessible target. No points recorded."""
+        if self.condition is not None:
+            self._record(Landmarks(None, None, width, height, "Unknown"), True)
+
+    def _record(self, hand, skipped):
         record = Record(
             self.participant,
             self.session,
             uuid4().hex,
             datetime.now(timezone.utc).isoformat(),
             *self.condition,
-            hands[0],
+            hand,
             self.lighting,
             self.camera,
+            skipped,
         )
         row = record.encode()
         decode(row)
         save(self.path, [*self.rows, row])
         self.rows.append(row)
-        self.index += self.complete_pair(row)
+        self.index += self.advanced(row)
         return self.complete_pair(row)
 
     def undo(self):
         if self.rows:
             save(self.path, self.rows[:-1])
-            self.index -= self.complete_pair(self.rows.pop())
+            self.index -= self.advanced(self.rows.pop())

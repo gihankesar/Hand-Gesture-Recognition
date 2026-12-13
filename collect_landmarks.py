@@ -16,7 +16,7 @@ def run(guide, camera):
     window = "Pose collection"
     ready = True
     absent = None
-    message = "Space captures one hand. U undoes. Q exits."
+    message = "Space captures. S skips. U undoes. Q exits."
     try:
         with closing(frames(camera)) as stream:
             for frame in stream:
@@ -68,6 +68,9 @@ def run(guide, camera):
                     or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1
                 ):
                     break
+                if key == ord("s") and guide.condition:
+                    guide.skip(image.shape[1], image.shape[0])
+                    message = "Skipped without landmarks. U undoes."
                 if key == ord("u"):
                     guide.undo()
                     message = "Undo applied. Space captures. Q exits."

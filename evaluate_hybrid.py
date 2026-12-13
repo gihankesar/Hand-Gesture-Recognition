@@ -29,7 +29,9 @@ from gesture.samples import folds, legacy_samples, raw_samples
 def metrics(actual, predicted):
     """Keep abstentions in the confusion matrix and known-class denominators."""
     known = sorted(set(actual) - {UNKNOWN})
-    labels = [*known, UNKNOWN]
+    # A partial session may lack a class the rule engine can still predict.
+    # Keep these mistakes in the denominator, even with zero true support.
+    labels = sorted((set(actual) | set(predicted)) - {UNKNOWN}) + [UNKNOWN]
     matrix = confusion_matrix(actual, predicted, labels=labels)
     p, r, f, n = precision_recall_fscore_support(
         actual, predicted, labels=known, zero_division=0
@@ -143,7 +145,7 @@ def palm_check(samples, margin):
     return result
 
 
-def experiments(samples, legacy, settings):
+def experiments(samples, legacy, settings, rule_geometry="image3d"):
     results = {}
 
     def run(name, build):
@@ -172,7 +174,7 @@ def experiments(samples, legacy, settings):
 
             def build(training):
                 model = train(training, config)
-                return lambda views: decide(views, model, policy).label
+                return lambda views: decide(views, model, policy, rule_geometry).label
 
             run(name + "/" + policy, build)
     return results
@@ -189,6 +191,9 @@ def main():
         "--modes", choices=REPRESENTATIONS, nargs="+", default=REPRESENTATIONS
     )
     parser.add_argument("--features", choices=FAMILIES, nargs="+")
+    parser.add_argument(
+        "--rule-geometry", choices=["image3d", "world3d", "auto"], default="image3d"
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--margin", type=float, default=0.2)
     parser.add_argument("--c", type=float, default=1.0)
@@ -231,9 +236,10 @@ def main():
         if not any(s.label == UNKNOWN for s in samples):
             print("No Unknown examples. False acceptance cannot be estimated.")
         with threadpool_limits(limits=1):
-            results = experiments(samples, args.legacy, settings)
+            results = experiments(samples, args.legacy, settings, args.rule_geometry)
             report = dict(
                 grouping=grouping,
+                rule_geometry=args.rule_geometry,
                 complete=len(samples),
                 excluded=dropped,
                 settings=[asdict(s) for s in settings],
