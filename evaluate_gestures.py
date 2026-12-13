@@ -3,24 +3,7 @@ import csv
 from collections import Counter
 import numpy as np
 
-FEATURES = ['thumb_ip','thumb_direction','thumb_reference_angle','thumb_palm_gap','thumb_index_gap']
-
-def fit(x,y):
-    thresholds=[]; signs=[]; weights=[]
-    for col in x.T:
-        u=np.unique(col)
-        candidates=np.r_[u[0]-1,(u[:-1]+u[1:])/2,u[-1]+1]
-        best=(-1,0,1)
-        for t in candidates:
-            for sign in (1,-1):
-                pred=sign*(col-t)>=0
-                acc=(np.mean(pred[y==1])+np.mean(~pred[y==-1]))/2
-                if acc>best[0]: best=(acc,t,sign)
-        a,t,s=best
-        thresholds.append(t); signs.append(s); weights.append(max(0,2*a-1))
-    w=np.array(weights)
-    if w.sum(): w=w/w.sum()
-    return np.array(thresholds),np.array(signs),np.maximum(x.std(axis=0),1e-6),w
+from gesture.adaptive import FEATURES, fit
 
 def evaluate(rows, k, margin):
     x=np.array([[float(r[f]) for f in FEATURES] for r in rows]); y=np.array([1 if r['gesture']=='Open Palm' else -1 for r in rows]); theta=np.array([float(r['palm_orientation']) for r in rows]); groups=[(r['rotation'],r['distance']) for r in rows]

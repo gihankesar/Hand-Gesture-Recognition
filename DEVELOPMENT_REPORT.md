@@ -14,3 +14,7 @@ Before editing, `python -m unittest discover -s tests -v` passed **34 tests** in
 - Reproduced both passes of `evaluate_geometry.py` including `--target-only`. At 90° sideways, mean local RMS was 2.9703 Image3D and 0.4033 World3D (121 pairs). At 45° sideways only 76 of 122 pairs met the guide. Treat the frames as repeated measurements in one recording. No participant-independent inference.
 
 Decision: preserve stable entry points. Compare fixed representations before choosing fusion. Keep the experimental GUI usable without any training file. Collect independent poses with group IDs before drawing conclusions about deployment.
+
+## B · Statistical modelling
+
+Added paired finite-value filtering, undefined-result handling and batch gradient descent. On the 365 stationary/sideways World3D frames the fitted local line is approximately 0.03085 + 0.004204 × relative tilt. Descent agrees with least squares within 1e-10 absolute tolerance. The linear/quadratic in-sample R² values are 0.942/0.973 World3D and 0.965/0.988 Image3D. Three pose regions dominate the fit. Do not extrapolate these curves or treat them as classifier weights. The original summary CSV and two-class console results matched after refactoring. Five new statistics tests passed.
