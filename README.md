@@ -4,9 +4,28 @@ Computer Vision-Based Hand Gesture Recognition System for Accessible Communicati
 
 This desktop prototype maps five deliberate, static, one-handed poses to editable text and optional speech. Look at the preview to see the detected pose. Hold until the confirmation appears, then move your hand out of view before the next message. The phrases below are examples you can change. This vocabulary is a set of communication shortcuts.
 
+## Experimental hybrid branch
+
+On `experimental/hybrid-intelligence`, the new desktop app runs separately from `gui_v1_4.py` and the CLI below. These are configurable communication shortcuts. No sign-language translation is implied.
+
+With Python 3.12 and an activated virtual environment, run
+
+```sh
+python -m pip install -r requirements-experimental.txt
+python gui_hybrid.py --developer
+```
+
+Choose the camera index, then Start camera. Hold one pose until confirmed and lower your hand before repeating. Pause suspends recognition. Stop releases the device. Speech is opt-in. Undo and Clear edit the session transcript. Esc stops the camera and Ctrl+Z undoes the latest phrase. Diagnostics shows processing FPS, geometry, detector and engine times and any model score.
+
+The default uses Image3D rules and the shipped CSV to check Open Palm. Missing CSV falls back to rules. Try `python gui_hybrid.py --rules-only --geometry world3d` or pass `--phrases phrases.example.json` for custom text. Use `python replay_hybrid.py private/trial.avi` for silent, timestamped JSON Lines replay of a constant-rate video. Keep recordings and models private.
+
+- [Development report, Windows setup and results](DEVELOPMENT_REPORT.md)
+- [Architecture, mathematics and learning guide](docs/HYBRID.md)
+- [Guided raw landmark collection](docs/COLLECTION.md)
+
 ## Install and start
 
-Use the `ai-development` branch and run these commands from the repository root. The tested combination is CPython 3.12 on x86-64 Linux. The desktop preview needs a working OpenCV GUI backend, a display session and camera permission. The CPU runs inference with the included `hand_landmarker.task`.
+Run these commands from the repository root. The tested combination is CPython 3.12 on x86-64 Linux. The desktop preview needs a working OpenCV GUI backend, a display session and camera permission. The CPU runs inference with the included `hand_landmarker.task`.
 
 ```sh
 python3.12 -m venv .venv

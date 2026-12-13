@@ -1,5 +1,7 @@
 # Hybrid intelligence development record
 
+**Start with [the Windows commands](#reproduce-from-windows-powershell) or [the diagrams and maths](docs/HYBRID.md).** The branch adds a separate camera application, private data collection and grouped CPU comparisons. The experimental GUI defaults to Image3D rules with a check on Open Palm. The existing applications are still available. All 69 tests passed on Linux. Windows camera and speech checks and independent five-pose data remain open.
+
 ## A · Audit and baseline
 
 Started from the verified remote main tip `7d6c2ee876ca8e25cfd80de78f6c7c163956759e` on `experimental/hybrid-intelligence`. The prepared checkout was older (`254eaa5`). The working tree was clean. No work on main.
@@ -10,10 +12,10 @@ Before editing, `python -m unittest discover -s tests -v` passed **34 tests** in
 - `gesture/session.py` calls the adaptive classifier only after the Open Palm rule succeeds. Four Fingers has no entry in the five-phrase confirmation vocabulary. A two-class result alone cannot safely identify the other poses.
 - `geometry_lab_v2_1.py` measures deviation from a reference, with target compliance determined from Image3D for both views. `evaluate_geometry.py` fits within-recording curves. The original evaluator lacks direct tests. Threshold fitting is duplicated in `evaluate_gestures.py` and `gesture/adaptive.py`.
 - The v2 CSV contains 180 rows for 60 paired captures, two labels and six rotation × distance conditions. Ten 2D rows are invalid. Neither participant/session IDs nor raw points are available. The guided CSV contains 866 paired frames, all marked Right. The separate phase benchmark required for temporal replay in `evaluate_probability.py` and `evaluate_reliability.py` is absent.
-- Reproduced the original evaluation with `python evaluate_gestures.py datasets/gesture_v2_20261209_155757_864396.csv`. At zero margin, continuous fixed/adaptive got 49/55 correct on Image3D and 48/47 on World3D, each out of 60. The test holds out one condition at a time. This is a two-label feature experiment without the live rule gate.
+- Reproduced the original evaluation with `python evaluate_gestures.py datasets/gesture_v2_20261209_155757_864396.csv`. At zero margin, fixed and adaptive continuous scores got 49 and 55 correct on Image3D, respectively, versus 48 and 47 on World3D, each out of 60. The test holds out one condition at a time. This is a two-label feature experiment without the live rule gate.
 - Reproduced both passes of `evaluate_geometry.py` including `--target-only`. At 90° sideways, mean local RMS was 2.9703 Image3D and 0.4033 World3D (121 pairs). At 45° sideways only 76 of 122 pairs met the guide. Treat the frames as repeated measurements in one recording. No participant-independent inference.
 
-Decision: preserve stable entry points. Compare fixed representations before choosing fusion. Keep the experimental GUI usable without any training file. Collect independent poses with group IDs before drawing conclusions about deployment.
+We chose to preserve stable entry points. Compare fixed representations before choosing fusion. Keep the experimental GUI usable without any training file. Collect independent poses with group IDs before drawing conclusions about deployment.
 
 ## B · Statistical modelling
 
@@ -21,7 +23,7 @@ Added paired finite-value filtering, undefined-result handling and batch gradien
 
 ## C · Paired geometry
 
-`evaluate_selection.py` joins by condition, elapsed time and hand. Mean local RMS in palm widths across 866 paired frames was 0.66753 Image3D, 0.17516 World3D and 0.30885 switching at 45° of absolute Image3D basis tilt. For 818 on-target pairs the means were 0.62677, 0.16737 and 0.25245. The switch is an illustrative hypothesis. The new rule default prefers World3D and can fall back to a usable image view. Learned feature vectors require their specified inputs. Four paired-view tests passed.
+`evaluate_selection.py` joins by condition, elapsed time and hand. Mean local RMS in palm widths across 866 paired frames was 0.66753 Image3D, 0.17516 World3D and 0.30885 switching at 45° of absolute Image3D basis tilt. For 818 on-target pairs the means were 0.62677, 0.16737 and 0.25245. The switch is an illustrative hypothesis. This initially suggested using World3D for rules. The subsequent classification check in F–G changed that choice. Learned feature vectors require their specified inputs. Four paired-view tests passed.
 
 ## D · Collection
 
@@ -58,3 +60,85 @@ The 63-test suite passed. Experimental replay was also exercised on a temporary 
 Added `gui_hybrid.py` with Tk and Pillow. The existing `gui_v1_4.py` and `hand_detector.py` entry points remain unchanged. Tk owns the UI and transcript. Capture and speech have independent workers. Replay uses the same decision path. The preview preserves aspect ratio and drops superseded images while retaining confirmed events. A pause invalidates queued and in-flight previews, stops speech and interrupts holds while retaining the latch. Stop releases the camera. The diagnostics switch exposes processing FPS, geometry, tilt, detector and engine times, decision reason and an uncalibrated score where available.
 
 Ran 65 tests including two real Tk control tests on Xvfb with mock input. Tested long captions, pause/resume, stop, undo/clear, camera failure and restart controls. Inspected the layout at 820 × 600, 1000 × 690 and 1080 × 760. Added a scalable font fallback after a bitmap font rendered too small. The test harness explicitly collects destroyed Tcl roots on the main thread after an initial thread-affinity failure between test cases. The two GUI tests subsequently passed three consecutive runs and the complete suite. No Windows webcam or actual speech playback was exercised.
+
+## I · Verification and comparison
+
+**69 tests passed**, up from 34 at baseline. The full run used Xvfb and the experimental dependencies. The additions cover statistics (5), views (4), data and guided controls (6), splitting and models (10), engine (4), workers and replay (4) and desktop controls (2). No baseline tests were removed. Headless discovery skips the two Tk tests if there is no display. The optional learning tests require the experimental dependencies. `pip check` found no broken requirements. Ruff checks passed on all changed Python files.
+
+Verified the original full and target-only geometry summary CSVs and the original two-label gesture console results again after implementation. Both sets of 42 comparison results reproduced across a second run, ignoring latency. The sample counts and error rates above come only from the repository data. Synthetic fixtures check software behaviour only.
+
+| Area | Baseline at `7d6c2ee` | Experimental branch |
+|---|---|---|
+| Communicator | CLI and v1.4 GUI, basic rules or two-label refinement | Separate GUI and replay with confirmation, vetoes, diagnostics and pause |
+| Geometry | Separate measurement and local-coordinate experiments | Paired views, validation, explicit fallback and feature vectors |
+| Data | Two gestures in a measurements-only CSV | Guided raw paired attempts, pseudonyms, grouping, skips, resume and undo |
+| Modelling | Exploratory curve fits and binary scripts | Tested statistics and grouped comparison with optional versioned refit |
+| Evidence | Recorded stability and two-label captures | Reproduced baseline plus selector, classifier, rejection and veto comparisons |
+| Human evaluation | No participant-independent benchmark in the supplied files | Still outstanding. No improvement in five-pose real-world accuracy claimed. |
+
+## Reproduce from Windows PowerShell
+
+Use a fresh clone for a separate test installation. Commands below use Python 3.12. The experimental manifest includes the original dependencies. The original manifest alone suffices for the default GUI without model loading. Tk should be enabled in the Windows Python installer. Linux needs a working Tk build and OpenCV/MediaPipe native libraries.
+
+```powershell
+git clone --branch experimental/hybrid-intelligence https://github.com/gihankesar/Hand-Gesture-Recognition.git
+cd Hand-Gesture-Recognition
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-experimental.txt
+python -m pip check
+python -m unittest discover -s tests -v
+python gui_hybrid.py --developer --camera 0
+```
+
+On Linux use `python3.12 -m venv .venv`, `source .venv/bin/activate` and the same Python commands. Use `xvfb-run -a python -m unittest discover -s tests -v` for the full suite on a virtual display. The optional GUI uses standard Tk and Pillow for native keyboard controls and direct image updates. The existing GUI still uses CustomTkinter.
+
+Do not run collection inside a shared or synchronized directory.
+
+```powershell
+$geometry = "benchmarks/geometry_guided_20261212_234440_418100.csv"
+$legacy = "datasets/gesture_v2_20261209_155757_864396.csv"
+python evaluate_geometry.py $geometry --output private/all
+python evaluate_geometry.py $geometry --target-only --output private/target
+python evaluate_selection.py $geometry
+python evaluate_gestures.py $legacy
+python evaluate_hybrid.py $legacy --legacy --margin 0 --report private/legacy0.json
+python evaluate_hybrid.py $legacy --legacy --margin 0.2 --report private/legacy2.json
+```
+
+Running the two new comparisons produces detailed JSON with settings, exclusions, matrices, fold counts, per-class metrics, latency and the Open Palm check. Use the data paths before variable-length option lists. Keep private reports local. The margin is a rejection threshold. The default seed is 42, C is 1, K is 5 and the forest has 100 trees. The original adaptive reference uses 20 neighbours, independent of KNN's `--neighbors`. Use `--help` to see alternatives.
+
+## Exact experiments to perform next
+
+1. **Check basic operation first.** On the target Windows 11 laptop, use `python gui_hybrid.py --developer --camera 0`. Select another camera before Start if needed. Leave speech off. Show each of the five poses five times, holding for 1.5 seconds and removing the hand for 1 second between attempts. Record intended pose, output, misses, wrong phrases and time to first confirmation. Repeat with `--rules-only`, then `--rules-only --geometry world3d`. Use a counterbalanced order across visits to reduce practice effects. Try two hands, fast transitions, pause halfway through a hold and resume. Verify no duplicate phrase until release.
+2. **Test negative controls.** For one minute each, rest with no hand, use normal conversational movements and show unsupported poses. Count unintended confirmations per minute, then repeat a 30-attempt Open Palm/Four Fingers challenge with equal numbers, shuffled. Treat Four Fingers as an unsupported pose in this GUI. Record false palm messages separately. If a trial is uncomfortable, skip and record the reason privately.
+3. **Check performance and speech.** After a 30-second warm-up, note recognition FPS, detector and engine times every 5 seconds for 2 minutes at 640 × 480. Record power mode and other running programs. Check the 20 FPS engineering goal on the i7-8565U. Repeat with speech on, alternating 10 confirmations and testing mute, undo, clear, pause and close, including while speaking. Test disconnected or denied camera access. Confirm text remains available if audio fails. This is an experimental communication aid. Keep another communication method available.
+4. **Collect labelled development data.** Follow [the exact collection protocol and schema](docs/COLLECTION.md). The initial target is three people × two sessions × 108 complete pairs, with explicit skips if needed. Use S to skip and U to undo. Reserve additional people and sessions for later evaluation. Keep true Unknown examples diverse, including poses unseen during threshold selection.
+5. **Compare feature families.** Once the listed files exist, run the commands below. The first comparison tests three representations of shape with a single logistic learner. Omitting `--algorithms`, `--modes` and `--features` runs all four learners, five strategies and three raw feature families. Check exclusions, false accepts, rejected known poses and per-participant counts. Only export a single chosen configuration. The example demonstrates the procedure and makes no claim that it is best.
+
+```powershell
+$files = @("private/P01.S01.jsonl","private/P01.S02.jsonl","private/P02.S01.jsonl","private/P02.S02.jsonl","private/P03.S01.jsonl","private/P03.S02.jsonl")
+python evaluate_hybrid.py @files --algorithms logistic --modes world3d paired --features geometry local hybrid --report private/shape.json
+python evaluate_hybrid.py @files --report private/all-models.json
+python evaluate_hybrid.py @files --algorithms logistic --modes world3d --features geometry --margin 0.2 --rule-geometry image3d --save-model private/trial.joblib --report private/trial.json
+python gui_hybrid.py --model private/trial.joblib --geometry image3d --developer --phrases phrases.example.json
+```
+
+6. **Lock the model and test new participants.** Do not put held-back files in `@files`. Repeat steps 1–3 on new participants without changing the margin or refitting. Keep the rule geometry identical to `--rule-geometry`. Compare per-person confirmation rates and unintended output, including abstentions. The learner geometry is stored in the file and may differ from the rule geometry. Only load trusted files you created. joblib deserialization can execute code and a version header does not authenticate a file. Export refuses to overwrite an existing model.
+7. **Optional replay.** With consent and secure local storage, provide a constant-rate clip and run `python replay_hybrid.py private/trial.avi --model private/trial.joblib > private/trace.jsonl`. Compare events against a separately recorded timeline. Replay does not speak. Compare the frame count to the original duration × FPS, as decoder failures can look like end of file. To reproduce the older phase experiments, run `python hand_detector.py --adaptive $legacy --benchmark` and then pass the resulting `benchmarks/benchmark_comparison_*.csv` file by exact name as the second argument after `$legacy` to `evaluate_probability.py` and `evaluate_reliability.py`. The guided geometry file cannot replace a phase recording.
+
+## Review order and file map
+
+1. [Engineering guide and diagrams](docs/HYBRID.md), then `gesture/views.py`, `gesture/decisions.py` and `gesture/engine.py`. Check the difference between a proposed label and an output event.
+2. `gesture/config.py`, `gesture/communication.py`, `gesture/workers.py`, `gesture/camera.py`, `gui_hybrid.py`, `replay_hybrid.py` and `phrases.example.json`. Verify defaults, cancellation and Windows audio. The CLI and GUI share the fresh-process speech backend in `gesture/interface.py`.
+3. `docs/COLLECTION.md`, `collect_landmarks.py`, `gesture/records.py` and `gesture/samples.py`. Check privacy, exclusions and grouping before collecting data.
+4. `gesture/statistics.py`, `evaluate_geometry.py`, `evaluate_selection.py`, `evaluate_gestures.py` and `gesture/adaptive.py`. Inspect finite pairs, shared threshold fitting and the evidence behind the default.
+5. `gesture/learning.py` and `evaluate_hybrid.py`. Compare the JSON outputs. Review `requirements-experimental.txt` and `.gitignore`. See `README.md` for the short launch guide.
+6. `tests/fixtures_hybrid.py` and the new statistics, views, records, learning, engine, workers and GUI test modules. Run the original tests alongside them.
+
+## Unresolved work
+
+- There is no genuine five-pose raw dataset or participant-independent result. No trained five-pose artifact, calibrated confidence, local-feature accuracy or general unknown rejection rate is supplied. No neural network or dynamic gesture model was justified by the available data.
+- Missing detections can rearm the latch. Handedness may be unstable or reversed by camera mirroring. Geometrically plausible tracking errors may still pass. Sustained uncertainty should prompt repositioning, never an automatic phrase.
+- The raw comparison excludes incomplete pairs, so report collection yield alongside accuracy. The old recordings have no session IDs. The supplied data cannot establish clinical usefulness, linguistic correctness or comfort for intended users.
+- Live camera reliability, Windows SAPI playback, accessibility under Windows display scaling, long sessions and laptop FPS remain to be verified. The original phase benchmark was unavailable. Offline test coverage and cloud timings cannot replace these checks.
