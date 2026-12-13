@@ -22,3 +22,7 @@ Added paired finite-value filtering, undefined-result handling and batch gradien
 ## C · Paired geometry
 
 `evaluate_selection.py` joins by condition, elapsed time and hand. Mean local RMS in palm widths across 866 paired frames was 0.66753 Image3D, 0.17516 World3D and 0.30885 switching at 45° of absolute Image3D basis tilt. For 818 on-target pairs the means were 0.62677, 0.16737 and 0.25245. The switch is an illustrative hypothesis. The new rule default prefers World3D and can fall back to a usable image view. Learned feature vectors require their specified inputs. Four paired-view tests passed.
+
+## D · Collection
+
+Added a private, versioned JSON Lines guide, shared CPU camera adapter and [recording protocol](docs/COLLECTION.md). Includes resume, undo, progress, separate geometry validity, duplicate detection and atomic replacement. All 47 tests passed including failed-write recovery. No webcam is present. No new human training examples were collected.
