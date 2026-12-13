@@ -1,0 +1,222 @@
+"""Grouped, offline validation. Use --legacy for the shipped two-pose CSV."""
+
+import argparse
+from dataclasses import asdict
+from itertools import product
+import json
+from pathlib import Path
+from time import perf_counter_ns
+
+import numpy as np
+from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
+from threadpoolctl import threadpool_limits
+
+from evaluate_probability import ProbabilisticClassifier
+from gesture.adaptive import AdaptiveClassifier
+from gesture.decisions import decide
+from gesture.learning import (
+    ALGORITHMS,
+    FAMILIES,
+    REPRESENTATIONS,
+    Settings,
+    save_model,
+    train,
+)
+from gesture.rules import UNKNOWN
+from gesture.samples import folds, legacy_samples, raw_samples
+
+
+def metrics(actual, predicted):
+    """Keep abstentions in the confusion matrix and known-class denominators."""
+    known = sorted(set(actual) - {UNKNOWN})
+    labels = [*known, UNKNOWN]
+    matrix = confusion_matrix(actual, predicted, labels=labels)
+    p, r, f, n = precision_recall_fscore_support(
+        actual, predicted, labels=known, zero_division=0
+    )
+    positives = matrix[:-1].sum()
+    negatives = matrix[-1].sum()
+    return dict(
+        labels=labels,
+        confusion=matrix.tolist(),
+        correct=int(matrix.trace()),
+        accuracy=float(matrix.trace() / matrix.sum()),
+        known_accuracy=float(matrix[:-1, :-1].trace() / positives)
+        if positives
+        else None,
+        rejected_known=int(matrix[:-1, -1].sum()),
+        unknown_count=int(negatives),
+        unknown_recall=float(matrix[-1, -1] / negatives) if negatives else None,
+        false_accepts=int(matrix[-1, :-1].sum()) if negatives else None,
+        precision=float(p.mean()),
+        recall=float(r.mean()),
+        f1=float(f.mean()),
+        by_class={
+            name: dict(
+                precision=float(p[i]),
+                recall=float(r[i]),
+                f1=float(f[i]),
+                support=int(n[i]),
+            )
+            for i, name in enumerate(known)
+        },
+    )
+
+
+def thumb_predictor(samples, method, margin):
+    x = np.stack([s.views.image3d.vector("thumb") for s in samples])
+    y = np.array([1 if s.label == "Open Palm" else -1 for s in samples])
+    theta = np.array([s.views.image3d.features.palm_orientation for s in samples])
+    if method == "adaptive":
+        model = AdaptiveClassifier.from_arrays(x, y, theta, margin=margin)
+        return lambda views: model.classify(views.image3d.features)
+    model = ProbabilisticClassifier(x, y, theta)
+
+    def predict(views):
+        score = model.score(
+            views.image3d.vector("thumb"), views.image3d.features.palm_orientation
+        )
+        if abs(score) <= margin:
+            return UNKNOWN
+        return "Open Palm" if score > 0 else "Four Fingers"
+
+    return predict
+
+
+def evaluate(samples, build):
+    actual, predicted, times, held_out = [], [], [], []
+    for training, validation in folds(samples):
+        predict = build(training)
+        correct = 0
+        for sample in validation:
+            start = perf_counter_ns()
+            label = predict(sample.views)
+            times.append((perf_counter_ns() - start) / 1e6)
+            predicted.append(label)
+            actual.append(sample.label)
+            correct += label == sample.label
+        held_out.append(
+            dict(
+                group=validation[0].group,
+                train=len(training),
+                test=len(validation),
+                correct=correct,
+            )
+        )
+    return dict(
+        **metrics(actual, predicted),
+        folds=held_out,
+        median_ms=float(np.median(times)),
+        p95_ms=float(np.percentile(times, 95)),
+    )
+
+
+def experiments(samples, legacy, settings):
+    results = {}
+
+    def run(name, build):
+        result = evaluate(samples, build)
+        results[name] = result
+        print(
+            f"{name:42s} {result['correct']:4d}/{len(samples)}  macro F1 {result['f1']:.3f}  "
+            f"known rejected {result['rejected_known']:3d}  median {result['median_ms']:.3f} ms"
+        )
+
+    if legacy:
+        for method in ("adaptive", "probability"):
+            run(
+                method,
+                lambda training: thumb_predictor(training, method, settings[0].margin),
+            )
+    else:
+        for mode in ("image3d", "world3d", "auto"):
+            run(
+                "rules/" + mode,
+                lambda training: lambda views: decide(views, mode=mode).label,
+            )
+    for config in settings:
+        name = "/".join([config.algorithm, config.mode, config.kind])
+        for policy in ["model"] if legacy else ["model", "agreement"]:
+
+            def build(training):
+                model = train(training, config)
+                return lambda views: decide(views, model, policy).label
+
+            run(name + "/" + policy, build)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paths", type=Path, nargs="+")
+    parser.add_argument("--legacy", action="store_true")
+    parser.add_argument(
+        "--algorithms", choices=ALGORITHMS, nargs="+", default=ALGORITHMS
+    )
+    parser.add_argument(
+        "--modes", choices=REPRESENTATIONS, nargs="+", default=REPRESENTATIONS
+    )
+    parser.add_argument("--features", choices=FAMILIES, nargs="+")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--margin", type=float, default=0.2)
+    parser.add_argument("--c", type=float, default=1.0)
+    parser.add_argument("--neighbors", type=int, default=5)
+    parser.add_argument("--trees", type=int, default=100)
+    parser.add_argument("--report", type=Path, default=Path("private/comparison.json"))
+    parser.add_argument(
+        "--save-model",
+        type=Path,
+        help="Refit one raw-data configuration after validation",
+    )
+    args = parser.parse_args()
+    kinds = args.features or (
+        ["thumb", "geometry"] if args.legacy else ["geometry", "local", "hybrid"]
+    )
+    if args.legacy and (len(args.paths) != 1 or set(kinds) - {"thumb", "geometry"}):
+        parser.error("One v2 CSV with thumb or geometry features required")
+    if (
+        args.report.resolve() in {p.resolve() for p in args.paths}
+        or args.report.suffix.lower() != ".json"
+    ):
+        parser.error("Provide a separate .json report path")
+    try:
+        settings = [
+            Settings(
+                a, m, k, args.margin, args.seed, args.c, args.neighbors, args.trees
+            )
+            for a, m, k in product(args.algorithms, args.modes, kinds)
+        ]
+        if args.save_model and (
+            len(settings) != 1 or args.legacy or args.save_model.suffix != ".joblib"
+        ):
+            parser.error("Select one raw configuration and a .joblib destination")
+        samples, grouping, dropped = (
+            legacy_samples(args.paths[0]) if args.legacy else raw_samples(args.paths)
+        )
+        print(
+            f"{len(samples)} complete pairs, {dropped} excluded. Hold out one {grouping} at a time."
+        )
+        if not any(s.label == UNKNOWN for s in samples):
+            print("No Unknown examples. False acceptance cannot be estimated.")
+        with threadpool_limits(limits=1):
+            results = experiments(samples, args.legacy, settings)
+            report = dict(
+                grouping=grouping,
+                complete=len(samples),
+                excluded=dropped,
+                settings=[asdict(s) for s in settings],
+                results=results,
+            )
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(
+                json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            )
+            if args.save_model:
+                save_model(train(samples, settings[0]), args.save_model)
+                print("Refitted on all known development examples:", args.save_model)
+    except (ValueError, TypeError, SyntaxError, KeyError, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

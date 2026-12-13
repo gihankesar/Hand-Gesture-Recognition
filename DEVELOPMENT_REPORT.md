@@ -26,3 +26,21 @@ Added paired finite-value filtering, undefined-result handling and batch gradien
 ## D · Collection
 
 Added a private, versioned JSON Lines guide, shared CPU camera adapter and [recording protocol](docs/COLLECTION.md). Includes resume, undo, progress, separate geometry validity, duplicate detection and atomic replacement. All 47 tests passed including failed-write recovery. No webcam is present. No new human training examples were collected.
+
+## E · Grouped learning and comparison
+
+Added optional CPU estimators and a grouped evaluation CLI. The legacy comparison uses the six original rotation × distance holdouts, 50 train / 10 held out in each, 60 paired examples total. Compared 4 learners × 5 representation strategies × 2 feature families plus the original adaptive and orientation-conditioned Gaussian methods. No raw points are present for local-coordinate learning. Repeated both with 0 and 0.2 rejection margins. The two-class models cannot be exported for live communication. All 55 tests passed including synthetic end-to-end evaluation and model reload.
+
+Selected development results at margin 0, sorted by method family. P, R and F1 are macro averages over known labels. Abstentions count against accuracy. Latency is a single cloud run on precomputed views including vote calculation, excluding the detector, training and drawing. Adaptive profile caching makes its median and tail quite different.
+
+| Method | Correct / 60 | Rejects | P | R | F1 | Median / p95 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| Adaptive Image3D thumb | 55 | 0 | .917 | .917 | .917 | .030 / 2.199 |
+| Gaussian Image3D thumb | 48 | 0 | .805 | .800 | .799 | .054 / .080 |
+| Logistic World3D geometry | 48 | 0 | .805 | .800 | .799 | .162 / .267 |
+| 5-NN paired geometry | 53 | 0 | .887 | .883 | .883 | .440 / .601 |
+| RBF SVM paired geometry | 54 | 0 | .902 | .900 | .900 | .237 / .409 |
+| Forest World3D geometry | 55 | 1 | .939 | .917 | .925 | 3.352 / 3.726 |
+| Forest weighted decisions | 55 | 0 | .921 | .917 | .916 | 7.555 / 17.413 |
+
+For the single World3D forest, rows Four Fingers/Open Palm and columns Four Fingers/Open Palm/Unknown were [29, 0, 1] and [4, 26, 0]. Changing the margin to 0.2 gave 43 correct, 4 wrong and 13 rejected. Adaptive went from 55 correct and 5 wrong to 45 correct, 2 wrong and 13 rejected. Thresholds are method-specific heuristics. There are no true unknowns here, so unknown recall and false accepts are undefined. Comparing many settings on one small dataset introduces selection bias. No new winner or gain in accessible communication has been established.

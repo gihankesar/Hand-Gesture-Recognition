@@ -1,4 +1,4 @@
-"""Experimental two-class Image3D thumb classifier; no live integration."""
+"""Experimental two-class Image3D thumb classifier."""
 
 import csv
 from functools import lru_cache
@@ -39,10 +39,6 @@ def fit(x, y):
 
 class AdaptiveClassifier:
     def __init__(self, csv_path, neighbors=20, margin=0.0):
-        if neighbors < 2 or neighbors % 2 or not 0 <= margin < 1:
-            raise ValueError("Require even neighbors >= 2 and 0 <= margin < 1")
-        self.margin = margin
-        self.neighbors = neighbors
         with Path(csv_path).open(newline="", encoding="utf-8-sig") as file:
             rows = [
                 r
@@ -54,9 +50,36 @@ class AdaptiveClassifier:
             ]
         if not rows:
             raise ValueError("No valid Image3D training samples in dataset")
-        self.x = np.array([[float(r[f]) for f in FEATURES] for r in rows])
-        self.theta = np.array([float(r["palm_orientation"]) for r in rows])
-        self.y = np.array([1 if r["gesture"] == "Open Palm" else -1 for r in rows])
+        self._configure(
+            [[float(r[f]) for f in FEATURES] for r in rows],
+            [1 if r["gesture"] == "Open Palm" else -1 for r in rows],
+            [float(r["palm_orientation"]) for r in rows],
+            neighbors,
+            margin,
+        )
+
+    @classmethod
+    def from_arrays(cls, x, y, theta, neighbors=20, margin=0.0):
+        """Construct from training-fold rows without re-reading the full CSV."""
+        model = cls.__new__(cls)
+        model._configure(x, y, theta, neighbors, margin)
+        return model
+
+    def _configure(self, x, y, theta, neighbors, margin):
+        if neighbors < 2 or neighbors % 2 or not 0 <= margin < 1:
+            raise ValueError("Require even neighbors >= 2 and 0 <= margin < 1")
+        self.margin = margin
+        self.neighbors = neighbors
+        self.x = np.asarray(x, float)
+        self.theta = np.asarray(theta, float)
+        self.y = np.asarray(y)
+        if (
+            self.x.shape != (self.y.size, len(FEATURES))
+            or self.y.shape != self.theta.shape
+            or self.y.ndim != 1
+            or not np.isin(self.y, (1, -1)).all()
+        ):
+            raise ValueError("Invalid training array shapes or labels")
         if not np.isfinite(self.x).all() or not np.isfinite(self.theta).all():
             raise ValueError("Non-finite training measurements")
         if any(np.sum(self.y == label) < neighbors // 2 for label in (1, -1)):
@@ -98,7 +121,9 @@ class AdaptiveClassifier:
         return (
             "Open Palm"
             if score > self.margin
-            else "Four Fingers" if score < -self.margin else "Unknown"
+            else "Four Fingers"
+            if score < -self.margin
+            else "Unknown"
         )
 
 
@@ -119,7 +144,7 @@ if __name__ == "__main__":
             **dict(zip(FEATURES, model.x[i])), palm_orientation=model.theta[i]
         )
         print(
-            f'Expected: {"Open Palm" if label == 1 else "Four Fingers"}; predicted: {model.classify(f)}; score: {model.score(f):.4f}'
+            f"Expected: {'Open Palm' if label == 1 else 'Four Fingers'}; predicted: {model.classify(f)}; score: {model.score(f):.4f}"
         )
     assert model.classify(None) == "Unknown"
     print("Smoke test complete (training examples, not independent accuracy).")
