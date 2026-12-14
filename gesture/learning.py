@@ -8,21 +8,19 @@ from pathlib import Path
 import joblib
 import numpy as np
 import sklearn
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 
+from .adaptive import FEATURES
 from .decisions import Decision, reject
 from .rules import GESTURES, UNKNOWN
-from .views import MODES
+from .views import MODES, preferred
 
-ALGORITHMS = ("logistic", "knn", "svm", "forest")
-FAMILIES = ("thumb", "geometry", "local", "hybrid")
-REPRESENTATIONS = (*MODES, "paired", "consensus", "weighted")
-VERSION = "gesture.classifier/1"
+from .options import ALGORITHMS, FAMILIES, REPRESENTATIONS, VERSION
 
 
 @dataclass(frozen=True)
@@ -50,7 +48,11 @@ class Settings:
 
     @property
     def inputs(self):
-        return MODES if self.mode in ("consensus", "weighted") else (self.mode,)
+        return (
+            MODES
+            if self.mode in ("consensus", "weighted", "orientation")
+            else (self.mode,)
+        )
 
     def pipeline(self):
         classifier = {
@@ -65,6 +67,9 @@ class Settings:
                 kernel="rbf",
                 decision_function_shape="ovr",
                 random_state=self.seed,
+            ),
+            "boost": GradientBoostingClassifier(
+                n_estimators=self.trees, random_state=self.seed, max_depth=2
             ),
             "forest": RandomForestClassifier(
                 n_estimators=self.trees, random_state=self.seed, n_jobs=1
@@ -102,7 +107,14 @@ class Model:
 
     def predict(self, views):
         votes = []
+        selected = None
+        if self.settings.mode == "orientation":
+            if not views.image3d.valid:
+                return reject("Missing Image3D orientation")
+            selected = preferred(views.image3d.features.palm_orientation)
         for mode, estimator in zip(self.settings.inputs, self.estimators, strict=True):
+            if selected and mode != selected:
+                continue
             x = views.vector(mode, self.settings.kind)
             if x is None or not np.isfinite(x).all():
                 return reject(f"Missing {mode} features")
@@ -185,4 +197,15 @@ def load_model(path):
         or set(model.classes) != set(GESTURES)
     ):
         raise ValueError("Model metadata or vocabulary mismatch")
+    Settings(**asdict(model.settings))
+    width = {"geometry": 15, "local": 63, "hybrid": 78, "thumb": len(FEATURES)}[
+        model.settings.kind
+    ]
+    if model.settings.mode == "paired":
+        width *= 2
+    if len(model.estimators) != len(model.settings.inputs) or any(
+        tuple(estimator.classes_) != model.classes or estimator.n_features_in_ != width
+        for estimator in model.estimators
+    ):
+        raise ValueError("Model inputs or classes mismatch")
     return model

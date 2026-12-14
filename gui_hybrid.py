@@ -394,7 +394,14 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--sapi-child"]:
+    if sys.argv[1:2] == ["--analysis-child"]:
+        sys.argv.pop(1)
+        if sys.argv.pop(1) == "motion":
+            from evaluate_motion import main as analyze
+        else:
+            from evaluate_hybrid import main as analyze
+        analyze()
+    elif sys.argv[1:2] == ["--sapi-child"]:
         from gesture.sapi import speak
 
         speak(sys.argv[2])

@@ -22,6 +22,7 @@ from gesture.learning import (
     save_model,
     train,
 )
+from gesture.preferences import atomic_text
 from gesture.rules import UNKNOWN
 from gesture.samples import folds, legacy_samples, raw_samples
 
@@ -198,10 +199,36 @@ def experiments(samples, legacy, settings, rule_geometry="image3d"):
     return results
 
 
+def plot_comparison(results, path):
+    """File output only. Studio runs this in its independent analysis process."""
+    from matplotlib.figure import Figure
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    labels = list(results)
+    fig = Figure(figsize=(10, max(3, 1 + len(labels) * 0.33)), layout="constrained")
+    ax = fig.subplots()
+    y = np.arange(len(labels))
+    for offset, key, color in [(-0.18, "accuracy", "#00675d"), (0.18, "f1", "#3673ad")]:
+        ax.barh(
+            y + offset,
+            [results[name][key] for name in labels],
+            height=0.32,
+            label=key,
+            color=color,
+        )
+    ax.set_yticks(y, labels)
+    ax.set_xlim(0, 1)
+    ax.invert_yaxis()
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1), ncols=2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    FigureCanvasAgg(fig).print_png(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", type=Path, nargs="+")
     parser.add_argument("--legacy", action="store_true")
+    parser.add_argument("--plot", type=Path, help="Write a comparison chart to a PNG")
     parser.add_argument(
         "--algorithms", choices=ALGORITHMS, nargs="+", default=ALGORITHMS
     )
@@ -234,6 +261,11 @@ def main():
         or args.report.suffix.lower() != ".json"
     ):
         parser.error("Provide a separate .json report path")
+    if args.plot and (
+        args.plot.suffix.lower() != ".png"
+        or args.plot.resolve() in {p.resolve() for p in args.paths}
+    ):
+        parser.error("Choose a separate PNG file")
     try:
         settings = [
             Settings(
@@ -265,10 +297,11 @@ def main():
             )
             if args.legacy:
                 report["open_palm_check"] = palm_check(samples, args.margin)
-            args.report.parent.mkdir(parents=True, exist_ok=True)
-            args.report.write_text(
-                json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+            atomic_text(
+                args.report, json.dumps(report, indent=2, allow_nan=False) + "\n"
             )
+            if args.plot:
+                plot_comparison(results, args.plot)
             if args.save_model:
                 save_model(train(samples, settings[0]), args.save_model)
                 print("Refitted on all known development examples:", args.save_model)

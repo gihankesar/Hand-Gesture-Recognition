@@ -7,7 +7,7 @@ import unittest
 
 from fixtures_hybrid import hand
 from desktop.dataset import Segment, coverage
-from evaluate_motion import compare
+import importlib.util
 from gesture.camera import Frame
 from gesture.motion import MotionGuide, dtw, read_clips, trajectory, validate
 from gesture.rules import UNKNOWN
@@ -60,7 +60,12 @@ class Clips(unittest.TestCase):
         segment(Frame(None, [hand(), hand()], 30, 1), None)
         self.assertTrue(segment.error)
 
+    @unittest.skipUnless(
+        importlib.util.find_spec("sklearn"), "Install experimental dependencies"
+    )
     def test_grouped_validation_and_variable_length(self):
+        from evaluate_motion import compare
+
         g = self.guide
         h = MotionGuide(self.root / "two.jsonl", "p2", "s1", 1)
         for guide, size in [(g, 6), (h, 8)]:

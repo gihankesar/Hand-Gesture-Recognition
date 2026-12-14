@@ -10,6 +10,7 @@ from tkinter import filedialog, ttk
 from PIL import ImageTk
 
 from .dataset import Dataset
+from .laboratory import Laboratory
 from .monitor import Monitor, details, overlay, projection
 from .window import Window
 from gesture.calibration import Calibration
@@ -90,6 +91,7 @@ class Studio(Window):
         self.calibration = self.tab("Calibration")
         self.build_calibration()
         self.dataset = Dataset(self)
+        self.lab = Laboratory(self)
         self.book.bind("<<NotebookTabChanged>>", self.switch)
 
     def switch(self, event):
@@ -421,5 +423,6 @@ class Studio(Window):
                 self.message(exc, True)
 
     def close(self):
+        self.lab.cancel.set()
         self.io.shutdown(wait=False, cancel_futures=True)
         super().close()
