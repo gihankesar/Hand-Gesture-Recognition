@@ -35,3 +35,25 @@ One UTF-8 object per attempt in `private/P01.S01.jsonl`. Each file follows a sin
 | lighting, camera | Optional short codes or null. All codes use up to 32 ASCII letters, digits, underscores or hyphens. |
 
 The tracked v2 feature CSV cannot be converted back into raw points. Never concatenate its rows with this schema.
+
+## Collecting in Gesture Studio
+
+Launch `python gui_hybrid.py --developer`. Choose **Dataset**. Use **Start camera**, enter codes such as `P01`, `S01` and `daylight`, select Static or Dynamic and choose **Open / resume**. Opening validates a prior file and restores the next prompt. The active session codes appear above the prompt. Editing fields alone leaves the active session unchanged. The Dataset tab suppresses communication output. Follow the consent, angle and distance guidance above.
+
+- Static uses one pass of 36 prompts. **Capture** uses the most recent displayed hand. A failed pair remains visible in the invalid count. Repeat the prompt or use **Skip**. The bars count complete samples. The scrollable report lists missing combinations, including skipped targets. **Undo** reverses one saved attempt, including skips.
+- Dynamic uses 18 prompts per session. Move an open hand toward screen left or right in the unmirrored image. For Unknown try an unsupported motion, for example moving up. **Start clip** marks the beginning. **End clip** saves a variable-length segment. **Cancel**, leaving the tab, pause or stop discards unsaved frames. Stay within 5–100 frames, keeping one hand and the same detected side visible. A gap over 250 ms, invalid pair or dimension change invalidates the clip. No automatic segmentation runs during conversation.
+- Sessions live under `%LOCALAPPDATA%\GestureCommunicator\captures` on Windows and `private/captures` elsewhere. Names take the form `participant-P01/session-S01-Static.jsonl` or `participant-P01/session-S01-Dynamic.jsonl`. **Private export** creates a new JSONL copy at a location you choose. Avoid synchronized folders. Files are sensitive, unencrypted and protected only by local OS access controls. Single writer per session. Remove both originals and derivatives on withdrawal.
+- The dynamic schema `gesture.motion/1` stores the same anonymous session, capture, condition, dimension and side metadata, UTC save time, monotonically increasing capture times in milliseconds and parallel frame objects. Each contains raw Image3D, World3D and their quality statuses. A skipped clip contains no frames. Monotonic times measure differences within a clip. They are independent of the UTC save timestamp.
+
+## Comparing sessions
+
+Choose **Models** → **Select files** and select sessions together. Choose Static or Motion. The V2 CSV option always uses the included two-class data. Motion uses the DTW limit alone. In Static mode choose an algorithm or Compare, representation, features and hyperparameters. **Validate** runs grouped validation in another process. The selector displays each matrix with true classes in rows. Scroll down for model comparisons and the local report directory. **Refit + save** requires one static configuration with all five supported poses represented in every training fold. This creates a new development model after evaluation. Keep the exported model private because some estimators store training vectors.
+
+The equivalent offline commands accept paths from either collector.
+
+```powershell
+python evaluate_hybrid.py private/P01.S01.jsonl private/P02.S01.jsonl --algorithms logistic --modes image3d --features geometry --plot private/scores.png --report private/scores.json --save-model private/model.joblib
+python evaluate_motion.py private/one-motion.jsonl private/two-motion.jsonl --limit 0.25 --report private/motion.json
+```
+
+Keep static and dynamic files separate. Hold out entire participants whenever available. Two sessions of one person test repeatability within that person. Make sure each known class occurs across groups. Unknown is never used for fitting. The results are development estimates until a new, held-back cohort completes an independent protocol.

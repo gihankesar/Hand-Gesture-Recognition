@@ -4,64 +4,7 @@ The system recognises five one-hand static shortcuts. It cannot interpret a sent
 
 ## System boundaries
 
-```mermaid
-flowchart LR
-  A[OpenCV] --> B[MediaPipe VIDEO]
-  B --> C[Landmarks]
-  C --> D[Guide]
-  D --> E[(Private JSON Lines)]
-  E --> F[Grouped evaluation]
-  V[(Legacy CSV)] --> F
-  V --> G[Adaptive palm check]
-  F --> H[Optional local model]
-  C --> I[Image3D and World3D views]
-  I --> J[Rules]
-  J --> K[Decision]
-  G --> K
-  H --> K
-  K --> L[Stability and confirmation]
-  L --> M[Transcript]
-  M --> N[Optional local speech]
-  L --> O[Replay trace]
-```
-
-The palm check and the five-pose model are alternate configurations. Training is offline. No inference service, network access or GPU is needed at runtime. `hand_detector.py` and `gui_v1_4.py` retain their original session pipeline.
-
-```mermaid
-classDiagram
-  class App
-  class CameraWorker
-  class Frame
-  class Landmarks
-  class Views
-  class View
-  class Features
-  class LocalGeometry
-  class Engine
-  class AdaptiveClassifier
-  class Model
-  class Confirmation
-  class Update
-  class Output
-  class Transcript
-  class Voice
-  App --> CameraWorker
-  CameraWorker --> Engine
-  CameraWorker --> Frame
-  Frame "1" *-- "0..2" Landmarks
-  Landmarks ..> Views : views()
-  Views "1" *-- "2" View
-  View --> Features
-  View --> LocalGeometry
-  Engine ..> Views
-  Engine --> AdaptiveClassifier : optional
-  Engine --> Model : optional
-  Engine *-- Confirmation
-  Engine ..> Update : returns
-  App --> Output
-  Output *-- Transcript
-  Output --> Voice
-```
+Follow the [dual-interface component, UML and sequence diagrams](RELEASE_ARCHITECTURE.md) to trace a message through either product. Both interfaces share the same engine. The optional five-pose model replaces the bundled palm check. The original applications retain their session pipeline.
 
 ## 1. Turn a detector result into measurements
 
@@ -119,7 +62,7 @@ $$
 
 A positive score favours Open Palm. For the experimental GUI, an Open Palm rule result requires $S>0.2$. A negative or weak score cannot produce a Four Fingers message. The Gaussian comparator uses orientation kernels with 20° bandwidth, shrunk per-class variances and the difference of class log likelihoods. Correlated thumb features weaken the conditional independence assumption.
 
-**Supervised alternatives.** Each training fold fits its own `StandardScaler`. Logistic regression learns linear class scores with regularization. KNN takes a vote among five neighbours. The RBF SVM compares examples through $\exp(-\gamma\lVert x-x'\rVert^2)$ with the library's scale setting. Random Forest averages 100 trees. Scaling is useful for distance and margin models and mostly immaterial to trees. A neural network would add parameters on only 60 legacy captures.
+**Supervised alternatives.** Each training fold fits its own `StandardScaler`. Logistic regression learns linear class scores with regularization. KNN takes a vote among five neighbours. The RBF SVM compares examples through $\exp(-\gamma\lVert x-x'\rVert^2)$ with the library's scale setting. Random Forest averages tree votes. Gradient boosting adds shallow trees fitted to the remaining error. The CLI defaults to 100 trees and Studio to 50. Scaling is useful for distance and margin models and mostly immaterial to trees. A neural network would add parameters on only 60 legacy captures.
 
 | Family | Values per view | v2 CSV | New recordings |
 |---|---:|---|---|
@@ -128,7 +71,7 @@ A positive score favours Open Palm. For the experimental GUI, an Open Palm rule 
 | local | 63 flattened coordinates | unavailable | yes |
 | hybrid | 15 measurements plus 63 coordinates | unavailable | yes |
 
-`paired` concatenates image and world vectors in that order. Each column has its own training-fold scale. `consensus` trains two estimators and requires agreement, using the weaker top-two gap. `weighted` forms $\sum_m g_m v_m/\sum_m g_m$ for vote vectors $v_m$ and top-two gaps $g_m$. Zero total weight abstains. Logistic, KNN and forest use their class vote outputs. SVM uses softmax of one-vs-rest scores, or $[-d,d]$ for a binary margin $d$. A gap at or below the configured margin abstains. The votes and gaps are **uncalibrated**. A weighted prediction can win despite disagreement in a model-only experiment. The live agreement policy vetoes that conflict.
+`paired` concatenates image and world vectors in that order. Each column has its own training-fold scale. `consensus` trains two estimators and requires agreement, using the weaker top-two gap. `weighted` forms $\sum_m g_m v_m/\sum_m g_m$ for vote vectors $v_m$ and top-two gaps $g_m$. Zero total weight abstains. The `orientation` strategy routes by the measured Image3D feature tilt at 45°. Logistic, KNN, boosting and forest use their class vote outputs. SVM uses softmax of one-vs-rest scores, or $[-d,d]$ for a binary margin $d$. A gap at or below the configured margin abstains. The votes and gaps are **uncalibrated**. A weighted prediction can win despite disagreement in a model-only experiment. The live agreement policy vetoes that conflict.
 
 **Validation.** The grouping unit is a participant when possible, otherwise a session for one participant. The v2 file only supports condition holdouts. Skips and incomplete pairs are counted as exclusions to compare all models on the same complete examples. This can bias results toward easier conditions. Unknown poses remain in validation only. A missing training class or fewer than two groups stops the comparison. Refitting an exported model uses all known development examples after scoring. Never evaluate that refit on the same captures as if they were independent.
 
@@ -136,38 +79,12 @@ Read each report matrix with true labels down the rows and predictions across th
 
 ## 4. Confirm a deliberate message
 
-```mermaid
-sequenceDiagram
-  participant C as CameraWorker
-  participant E as Engine
-  participant G as Confirmation
-  participant A as App (Tk)
-  participant O as Output
-  participant V as Voice
-  loop Each frame
-    C->>E: hands, monotonic time
-    E->>E: validate views and decide
-    E->>G: stable label, Unknown or absence
-    G-->>E: status and optional event
-    E-->>C: Update
-    C-->>A: latest preview and separate event queue
-    opt New confirmation in active epoch
-      A->>O: confirm(label)
-      O-->>A: append phrase and refresh text
-      opt Speech enabled
-        O->>V: enqueue phrase
-        V->>V: fresh local subprocess
-      end
-    end
-  end
-```
+A stable candidate requires three consecutive observations of the same label, detector side and selected rule view. The 450 ms hold starts on observation three. Ambiguity, multiple hands, a side or view change, pause or a gap above 250 ms breaks pending evidence. A different confirmed pose can follow immediately after its own hold. Repeating the current one requires 350 ms of observed absence. A detection dropout can mimic release. A pause changes the worker generation so stale observations cannot speak on resume. Stop releases the camera. No persistent identity is inferred.
 
-A stable candidate requires three consecutive observations of the same label, side and selected rule view. Only then does the 500 ms hold start. Ambiguity, multiple hands, a side or view change, pause or a gap above 250 ms breaks pending evidence. After confirmation, 350 ms of observed absence rearms the channel. A detection dropout can mimic release. A pause changes the worker generation so stale events cannot speak on resume. Camera stop releases the device. No persistent hand identity is inferred.
-
-The legacy `TemporalClassifier` smooths a signed two-label score. It cannot encode all five poses. The experimental path instead resets immediately on ambiguous evidence. The tradeoff is extra dwell time and missed confirmations under jitter. Undo, clear and mute request speech interruption. Already heard words cannot be withdrawn. A new utterance can supersede unfinished speech.
+The original two-label temporal classifier smooths a signed score. The [current comparison](RELEASE_ARCHITECTURE.md) tests multi-pose alternatives. The release candidate keeps confirmed text in order. Up to eight spoken requests can wait for the active one. Undo, clear, pause, stop and mute interrupt speech. Already heard words cannot be withdrawn.
 
 ## 5. Extend with care
 
 To change the meaning of a comfortable pose, edit a copy of `phrases.example.json` and pass `--phrases`. For example Point can mean “Water, please.” The loader accepts nonempty printable text up to 160 characters. Short phrases are easier to read at a distance.
 
-A new static pose needs a definition and rejection examples in `gesture/rules.py`, a default phrase in `gesture/communication.py`, updated collector prompts and schema compatibility review, a new labelled dataset, retraining and tests for confusion with existing gestures. Keep old models separate and bump model/schema versions when their contracts change. Do not assign a phrase to Unknown. Dynamic signs and language grammar are outside this experiment.
+A new static pose needs a definition and rejection examples in `gesture/rules.py`, a registry entry in `gesture/vocabulary.py`, a default phrase in `gesture/communication.py`, updated collector prompts and schema compatibility review, a new labelled dataset, retraining and tests for confusion with existing gestures. Keep old models separate and bump model/schema versions when their contracts change. Do not assign a phrase to Unknown. See the [motion guide](COLLECTION.md) for offline trajectory experiments.

@@ -1,5 +1,7 @@
 # Hybrid intelligence development record
 
+> Historical results at `2112d85`. For current behaviour, setup, benchmarks and outstanding validation, use the [release candidate report](RELEASE_CANDIDATE_REPORT.md).
+
 **Start with [the Windows commands](#reproduce-from-windows-powershell) or [the diagrams and maths](docs/HYBRID.md).** The branch adds a separate camera application, private data collection and grouped CPU comparisons. The experimental GUI defaults to Image3D rules with a check on Open Palm. The existing applications are still available. All 69 tests passed on Linux. Windows camera and speech checks and independent five-pose data remain open.
 
 ## A · Audit and baseline
