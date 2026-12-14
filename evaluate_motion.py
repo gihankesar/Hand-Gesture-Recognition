@@ -4,10 +4,35 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
 from evaluate_hybrid import evaluate
+from gesture.movement import signature, direction
+from gesture.rules import UNKNOWN
 from gesture.motion import nearest, read_clips
 from gesture.preferences import atomic_text
 from gesture.samples import Sample
+
+
+def temporal(training, limit, consensus):
+    # Fit one training fold. A classifier vote can only name a supported class.
+    clf = make_pipeline(
+        StandardScaler(), LogisticRegression(max_iter=1000, random_state=42)
+    )
+    clf.fit([s.views[1] for s in training], [s.label for s in training])
+    match = nearest([Sample(s.label, s.views[0], s.group) for s in training], limit)
+
+    def predict(item):
+        path, features = item
+        scores = clf.predict_proba(features[None, :])[0]
+        label = str(clf.classes_[np.argmax(scores)])
+        if np.diff(np.sort(scores)[-2:])[0] <= 0.2 or direction(path) != label:
+            return UNKNOWN
+        return label if not consensus or match(path) == label else UNKNOWN
+
+    return predict
 
 
 def compare(paths, limit):
@@ -24,12 +49,30 @@ def compare(paths, limit):
         )
         for c in clips
     ]
+    combined = [
+        Sample(
+            s.label,
+            (c.path, signature(c.path, c.row["time_ms"], c.tilt)),
+            s.group,
+            s.orientation,
+            s.distance,
+        )
+        for s, c in zip(samples, clips)
+    ]
     return dict(
         grouping="participant" if by_person else "session",
         complete=len(samples),
         excluded=len(all_clips) - len(samples),
         limit=limit,
-        results={"DTW": evaluate(samples, lambda training: nearest(training, limit))},
+        results={
+            "DTW": evaluate(samples, lambda training: nearest(training, limit)),
+            "Temporal logistic": evaluate(
+                combined, lambda train: temporal(train, limit, False)
+            ),
+            "Temporal and DTW agreement": evaluate(
+                combined, lambda train: temporal(train, limit, True)
+            ),
+        },
     )
 
 

@@ -24,6 +24,7 @@ MAX_GAP = 250
 class Clip:
     row: dict
     path: np.ndarray | None
+    tilt: tuple = ()
 
     @property
     def participant(self):
@@ -87,7 +88,13 @@ def validate(row):
         if not Guide.complete_pair(frame):
             raise ValueError("Missing or invalid geometry in motion clip")
         hands.append(record.hand)
-    return Clip(row, trajectory(hands))
+    from .local_geometry import extract_local
+
+    tilt = tuple(
+        extract_local(h.image * (h.width, h.height, h.width)).palm_orientation
+        for h in hands
+    )
+    return Clip(row, trajectory(hands), tilt)
 
 
 def read_clips(paths):

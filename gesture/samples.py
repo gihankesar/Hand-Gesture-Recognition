@@ -15,7 +15,9 @@ from .views import MODES, View, Views
 @dataclass(frozen=True)
 class Sample:
     label: str
-    views: Views | np.ndarray  # paired static features or a normalized trajectory
+    views: (
+        Views | np.ndarray | tuple
+    )  # paired static features or a normalized trajectory
     group: str
     orientation: str = "unreported"
     distance: str = "unreported"

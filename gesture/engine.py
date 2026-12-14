@@ -1,5 +1,7 @@
 """One time-ordered stream of communication decisions, independent of Tk."""
 
+from __future__ import annotations
+from typing import TYPE_CHECKING
 from dataclasses import dataclass
 from time import perf_counter_ns
 
@@ -9,6 +11,9 @@ from .decisions import Decision, decide, guard_palm, reject
 from .quality import Reliability, candidate
 from .rules import GESTURES, NO_HAND, UNKNOWN, Thresholds, classify
 from .views import MODES
+
+if TYPE_CHECKING:
+    from .streams import Observation
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,7 @@ class Update:
     candidate: str | None = None
     confirmed: str | None = None
     diagnostics: dict | None = None
+    observation: Observation | None = None
 
 
 class Engine:
@@ -42,6 +48,7 @@ class Engine:
         switch_deg=45,
         diagnostics=False,
         strict=False,
+        streams=None,
     ):
         if mode not in (*MODES, "auto"):
             raise ValueError("Invalid geometry")
@@ -54,6 +61,7 @@ class Engine:
         self.diagnostics = diagnostics
         self.strict = strict
         self.personal = None
+        self.streams = streams
         self.reliability = Reliability()
         self.model = model
         self.adaptive = adaptive
@@ -74,6 +82,8 @@ class Engine:
 
     def interrupt(self):
         self.reliability.reset()
+        if self.streams:
+            self.streams.reset()
         self.gate.interrupt()
         self.interrupt_stability()
 
@@ -82,6 +92,7 @@ class Engine:
         geometry = "—"
         trace = {} if self.diagnostics else None
         measured = classified = start
+        observation = None
         if (
             self.gate.last_time is not None
             and now - self.gate.last_time > self.gate.max_gap_ms
@@ -90,6 +101,8 @@ class Engine:
         if len(hands) != 1:
             self.reliability.reset()
             self.interrupt_stability()
+            if self.streams:
+                observation = self.streams.update(hands, now)
             d = (
                 reject("Show one hand")
                 if hands
@@ -116,6 +129,8 @@ class Engine:
                 if self.strict or self.diagnostics or self.personal
                 else None
             )
+            if self.streams:
+                observation = self.streams.update(hands, now, views)
             measured = perf_counter_ns()
             d = decide(
                 views,
@@ -154,6 +169,8 @@ class Engine:
                 d = reject(
                     quality.warnings[0], d.score, quality.disagreement or d.conflict
                 )
+            if observation and observation.suppress_static:
+                d = reject("Wait until the movement ends")
             classified = perf_counter_ns()
             key = (views.handedness, mode, d.label)
             if d.label not in self.gate.supported or key != self.previous:
@@ -188,6 +205,7 @@ class Engine:
             self.gate.candidate,
             self.gate.latched,
             trace,
+            observation,
         )
 
     def interrupt_stability(self):

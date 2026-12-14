@@ -16,16 +16,37 @@ from gesture.interface import load_phrases
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video")
+    parser.add_argument(
+        "--research",
+        action="store_true",
+        help="Include motion and hand association diagnostics and suppress moving poses",
+    )
     add_options(parser)
     args = parser.parse_args(argv)
     try:
         engine, description = configure(args)
         phrases = engine.phrases(load_phrases(args.phrases))
+        if args.research:
+            from gesture.streams import Streams
+
+            engine.streams = Streams(arbitrate=True)
         timings = []
         start = perf_counter()
         for frame in frames(args.video, video=True):
             update = engine.update(frame.hands, frame.time_ms)
             timings.append((frame.detection_ms, update.elapsed_ms))
+            extra = {}
+            if obs := update.observation:
+                extra = dict(
+                    tracks=obs.track_ids,
+                    moving=obs.moving,
+                    ambiguous=obs.ambiguous,
+                    pair=obs.pair.hypothesis if obs.pair else None,
+                    motion=obs.motion.label if obs.motion else None,
+                    duration_ms=obs.motion.ticks[-1] - obs.motion.ticks[0]
+                    if obs.motion
+                    else None,
+                )
             print(
                 json.dumps(
                     dict(
@@ -38,6 +59,7 @@ def main(argv=None):
                         status=update.status,
                         event=update.event,
                         phrase=phrases.get(update.event),
+                        **extra,
                     )
                 )
             )

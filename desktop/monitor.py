@@ -102,6 +102,21 @@ def details(update):
         f"{'Disagreement  ·  ' if disagreement else ''}{d.reason}",
         f"Candidate {update.candidate or '—'}    |    Confirmed {update.confirmed or '—'}",
     ]
+    if observation := update.observation:
+        if pair := observation.pair:
+            lines.extend(
+                [
+                    f"Tracks {pair.ids}   {pair.sides}",
+                    f"Poses {pair.labels}",
+                    f"Separation {pair.distance:.2f} widths    angle {pair.angle:.1f}°",
+                    f"Normals {pair.normal_angle:.0f}°   synchrony {pair.synchrony:.2f}",
+                    f"Research only · {pair.hypothesis}",
+                ]
+            )
+        if observation.moving:
+            lines.append("Movement in progress")
+        if observation.ambiguous:
+            lines.append("Ambiguous tracks")
     if quality := trace.get("quality"):
         lines.append(
             f"Span {quality.span:.0%}    Speed {quality.speed:.1f} widths/s    Bone change {quality.drift:.0%}"

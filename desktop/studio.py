@@ -15,12 +15,15 @@ from .laboratory import Laboratory
 from .monitor import Monitor, details, overlay, projection
 from .window import Window
 from gesture.calibration import Calibration
+from gesture.streams import Streams
 from gesture.rules import Thresholds
 
 
 class Studio(Window):
     def __init__(self, engine, description, phrases, camera=0):
         engine.diagnostics = True
+        if not engine.streams:
+            engine.streams = Streams()
         super().__init__(engine, description, phrases, camera, dark=True)
         self.title("Gesture Studio")
         self.geometry(
