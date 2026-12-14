@@ -9,6 +9,7 @@ from tkinter import filedialog, ttk
 
 from PIL import ImageTk
 
+from .dataset import Dataset
 from .monitor import Monitor, details, overlay, projection
 from .window import Window
 from gesture.calibration import Calibration
@@ -88,6 +89,31 @@ class Studio(Window):
         self.build_performance()
         self.calibration = self.tab("Calibration")
         self.build_calibration()
+        self.dataset = Dataset(self)
+        self.book.bind("<<NotebookTabChanged>>", self.switch)
+
+    def switch(self, event):
+        if self.book.select() != str(self.dataset.tab):
+            self.dataset.cancel()
+        else:
+            self.voice.set(False)
+            self.output.set_voice(False)
+
+    def pause(self):
+        self.dataset.cancel()
+        self.dataset.last = None
+        super().pause()
+        for label in self.images:
+            label.configure(image="")
+        self.show(
+            self.readout,
+            "Paused." if self.worker and self.worker.paused else "Waiting for a hand.",
+        )
+
+    def stop(self):
+        self.dataset.cancel()
+        self.dataset.last = None
+        super().stop()
 
     def panel(self, parent, color="card"):
         return tk.Frame(parent, bg=self.colors[color])
@@ -124,17 +150,17 @@ class Studio(Window):
             text=str(value)[:115], fg=self.colors["alert" if error else "muted"]
         )
 
-    def run_io(self, task, done):
-        self.jobs.append((self.io.submit(task), done))
+    def run_io(self, task, done, failed=None):
+        self.jobs.append((self.io.submit(task), done, failed))
 
     def poll(self):
-        for job, done in self.jobs.copy():
+        for job, done, failed in self.jobs.copy():
             if job.done():
-                self.jobs.remove((job, done))
+                self.jobs.remove((job, done, failed))
                 try:
                     done(job.result())
                 except Exception as exc:
-                    self.message(exc, True)
+                    failed(exc) if failed else self.message(exc, True)
 
     def preview_image(self, frame, update):
         return (
@@ -144,10 +170,13 @@ class Studio(Window):
         )
 
     def receive(self, label):
+        if self.book.select() == str(self.dataset.tab):
+            return
         super().receive(label)
         self.message("Confirmed   ·   " + self.output.transcript.messages[-1])
 
     def render(self, frame, update, fps):
+        self.dataset.observe(frame)
         start = time.perf_counter()
         super().render(frame, update, fps)
         label = update.decision.label

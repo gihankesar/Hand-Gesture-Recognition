@@ -33,8 +33,12 @@ def metrics(actual, predicted):
     # Keep these mistakes in the denominator, even with zero true support.
     labels = sorted((set(actual) | set(predicted)) - {UNKNOWN}) + [UNKNOWN]
     matrix = confusion_matrix(actual, predicted, labels=labels)
-    p, r, f, n = precision_recall_fscore_support(
-        actual, predicted, labels=known, zero_division=0
+    p, r, f, n = (
+        precision_recall_fscore_support(
+            actual, predicted, labels=known, zero_division=0
+        )
+        if known
+        else ([], [], [], [])
     )
     positives = matrix[:-1].sum()
     negatives = matrix[-1].sum()
@@ -50,9 +54,12 @@ def metrics(actual, predicted):
         unknown_count=int(negatives),
         unknown_recall=float(matrix[-1, -1] / negatives) if negatives else None,
         false_accepts=int(matrix[-1, :-1].sum()) if negatives else None,
-        precision=float(p.mean()),
-        recall=float(r.mean()),
-        f1=float(f.mean()),
+        false_accept_rate=float(matrix[-1, :-1].sum() / negatives)
+        if negatives
+        else None,
+        precision=float(p.mean()) if known else None,
+        recall=float(r.mean()) if known else None,
+        f1=float(f.mean()) if known else None,
         by_class={
             name: dict(
                 precision=float(p[i]),
@@ -92,6 +99,7 @@ def thumb_predictor(samples, method, margin):
 
 def evaluate(samples, build):
     actual, predicted, times, held_out = [], [], [], []
+    conditions = {"orientation": {}, "distance": {}}
     for training, validation in folds(samples):
         predict = build(training)
         correct = 0
@@ -101,6 +109,10 @@ def evaluate(samples, build):
             times.append((perf_counter_ns() - start) / 1e6)
             predicted.append(label)
             actual.append(sample.label)
+            for key, groups in conditions.items():
+                y, guess = groups.setdefault(getattr(sample, key), ([], []))
+                y.append(sample.label)
+                guess.append(label)
             correct += label == sample.label
         held_out.append(
             dict(
@@ -113,6 +125,12 @@ def evaluate(samples, build):
     return dict(
         **metrics(actual, predicted),
         folds=held_out,
+        conditions={
+            key: {name: metrics(y, guess) for name, (y, guess) in groups.items()}
+            for key, groups in conditions.items()
+        },
+        mean_ms=float(np.mean(times)),
+        p99_ms=float(np.percentile(times, 99)),
         median_ms=float(np.median(times)),
         p95_ms=float(np.percentile(times, 95)),
     )

@@ -17,6 +17,8 @@ class Sample:
     label: str
     views: Views
     group: str
+    orientation: str = "unreported"
+    distance: str = "unreported"
 
 
 def raw_samples(paths):
@@ -29,7 +31,11 @@ def raw_samples(paths):
     by_person = len({r.participant for r, v in complete}) > 1
     samples = [
         Sample(
-            r.label, v, r.participant if by_person else r.participant + "/" + r.session
+            r.label,
+            v,
+            r.participant if by_person else r.participant + "/" + r.session,
+            str(r.target_deg),
+            r.distance,
         )
         for r, v in complete
     ]
@@ -90,7 +96,7 @@ def legacy_samples(path):
                 raise ValueError("Conflicting or duplicate v2 capture")
             parts[mode] = legacy_features(r) if r["valid"] == "1" else None
     samples = [
-        Sample(label, Views(**parts), group)
+        Sample(label, Views(**parts), group, *group.split("/", 1))
         for label, group, parts in captures.values()
         if all(parts.get(m) is not None for m in MODES)
     ]

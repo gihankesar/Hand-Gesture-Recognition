@@ -7,6 +7,8 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+import time
+from unittest.mock import patch
 
 import numpy as np
 
@@ -107,3 +109,42 @@ class DesktopTests(unittest.TestCase):
                 row = next(csv.DictReader(file))
                 self.assertEqual(row["dropped_previews"], "1")
                 self.assertNotIn("hands", row)
+
+    def test_session_ui(self):
+        from desktop.studio import Studio
+
+        app = self.app = Studio(Engine(), "Rules", DEFAULT_PHRASES)
+        data = app.dataset
+        app.book.select(data.tab)
+        app.update()
+
+        def wait():
+            deadline = time.monotonic() + 4
+            while data.busy and time.monotonic() < deadline:
+                app.update()
+                time.sleep(0.01)
+            self.assertFalse(data.busy)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("desktop.dataset.private_dir", return_value=Path(tmp)),
+        ):
+            for field in data.fields[:2]:
+                field.insert(0, "anon")
+            data.open()
+            wait()
+            self.assertEqual(data.guide.index, 0)
+            data.last = (time.monotonic(), [hand()])
+            app.worker = SimpleNamespace(paused=False)
+            try:
+                data.capture()
+            finally:
+                app.worker = None
+            wait()
+            self.assertEqual(data.guide.index, 1)
+            data.open()
+            wait()
+            self.assertEqual(data.guide.index, 1)
+            data.undo()
+            wait()
+            self.assertEqual(data.guide.index, 0)

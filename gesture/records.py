@@ -73,7 +73,7 @@ class Record:
         )
 
 
-def decode(row):
+def decode(row, labels=LABELS):
     if not isinstance(row, dict) or row.get("schema") != SCHEMA:
         raise ValueError("Unsupported landmark schema")
     for name in ("participant", "session", "capture"):
@@ -84,7 +84,7 @@ def decode(row):
     if datetime.fromisoformat(row["timestamp"]).tzinfo is None:
         raise ValueError("Timezone required")
     if (
-        row["label"] not in LABELS
+        row["label"] not in labels
         or row["distance"] not in DISTANCES
         or type(row["target_deg"]) is not int
         or row["target_deg"] not in TARGETS
@@ -168,6 +168,9 @@ def save(path, rows):
 class Guide:
     """Advance on complete pairs. Retain invalid attempts for coverage analysis."""
 
+    labels = LABELS
+    reader = staticmethod(read_records)
+
     def __init__(
         self,
         path,
@@ -185,11 +188,11 @@ class Guide:
         self.camera = identifier(camera) if camera is not None else None
         if repeats < 1:
             raise ValueError("Require positive repeat count")
-        self.plan = list(product(LABELS, TARGETS, DISTANCES)) * repeats
+        self.plan = list(product(self.labels, TARGETS, DISTANCES)) * repeats
         self.rows = []
         self.index = 0
         if resume:
-            for record in read_records([self.path]):
+            for record in self.reader([self.path]):
                 if (record.participant, record.session) != (
                     participant,
                     session,
