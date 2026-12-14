@@ -18,3 +18,8 @@ venv/
 *.joblib
 /geometry_analysis/
 .ruff_cache/
+
+# Local packaging outputs
+/build/
+/dist/
+/GestureCommunicator.spec
