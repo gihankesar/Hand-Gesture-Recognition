@@ -22,6 +22,11 @@ def add_options(parser):
     group.add_argument(
         "--model", type=Path, help="Trusted local .joblib model for rule agreement"
     )
+    parser.add_argument(
+        "--strict-quality",
+        action="store_true",
+        help="Experimental two-view quality veto",
+    )
     parser.add_argument("--geometry", choices=(*MODES, "auto"), default="image3d")
     parser.add_argument("--phrases", type=Path)
     parser.add_argument(
@@ -58,6 +63,7 @@ def configure(args):
         else:
             description = "Fallback · palm data missing"
     engine = Engine(model, args.geometry, args.hold_ms, args.release_ms, adaptive)
+    engine.strict = getattr(args, "strict_quality", False)
     if getattr(args, "profile", None):
         from .calibration import Calibration
 

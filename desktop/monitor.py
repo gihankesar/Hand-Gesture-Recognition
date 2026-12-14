@@ -102,6 +102,13 @@ def details(update):
         f"{'Disagreement  ·  ' if disagreement else ''}{d.reason}",
         f"Candidate {update.candidate or '—'}    |    Confirmed {update.confirmed or '—'}",
     ]
+    if quality := trace.get("quality"):
+        lines.append(
+            f"Span {quality.span:.0%}    Speed {quality.speed:.1f} widths/s    Bone change {quality.drift:.0%}"
+        )
+        lines.append("Quality · " + (", ".join(quality.warnings) or "passes checks"))
+        if trace["candidate_pose"] != "Unknown":
+            lines.append(f"Research only · {trace['candidate_pose']}")
     views = trace.get("views")
     if views:
         for name, label in trace.get("rules", {}).items():

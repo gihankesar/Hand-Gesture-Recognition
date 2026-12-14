@@ -76,8 +76,13 @@ class Studio(Window):
         self.images = [self.label(pair, "Image3D"), self.label(pair, "World3D")]
         for label in self.images:
             label.pack(side="left", expand=True, fill="both", padx=2)
-        self.readout = self.text(self.live)
-        self.readout.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+        info = self.panel(self.live)
+        info.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+        self.readout = self.text(info)
+        scroll = ttk.Scrollbar(info, command=self.readout.yview)
+        self.readout.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.readout.pack(side="left", fill="both", expand=True)
         self.show(
             self.readout,
             "Start the camera to inspect a hand.\nX red    Y green    Z blue (palm normal)",
@@ -142,10 +147,12 @@ class Studio(Window):
 
     @staticmethod
     def show(widget, value):
+        top = widget.yview()[0]
         widget.configure(state="normal")
         widget.delete("1.0", "end")
         widget.insert("1.0", value)
         widget.configure(state="disabled")
+        widget.yview_moveto(top)
 
     def message(self, value, error=False):
         self.notice.configure(

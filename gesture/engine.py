@@ -6,6 +6,7 @@ from time import perf_counter_ns
 from .communication import Transcript
 from .continuous import ContinuousConfirmation
 from .decisions import Decision, decide, guard_palm, reject
+from .quality import Reliability, candidate
 from .rules import GESTURES, NO_HAND, UNKNOWN, Thresholds, classify
 from .views import MODES
 
@@ -40,6 +41,7 @@ class Engine:
         limits=Thresholds(),
         switch_deg=45,
         diagnostics=False,
+        strict=False,
     ):
         if mode not in (*MODES, "auto"):
             raise ValueError("Invalid geometry")
@@ -50,6 +52,8 @@ class Engine:
         self.limits = limits
         self.switch_deg = switch_deg
         self.diagnostics = diagnostics
+        self.strict = strict
+        self.reliability = Reliability()
         self.model = model
         self.adaptive = adaptive
         self.mode = mode
@@ -57,6 +61,7 @@ class Engine:
         self.interrupt()
 
     def interrupt(self):
+        self.reliability.reset()
         self.gate.interrupt()
         self.interrupt_stability()
 
@@ -71,6 +76,7 @@ class Engine:
         ):
             self.interrupt()
         if len(hands) != 1:
+            self.reliability.reset()
             self.interrupt_stability()
             d = (
                 reject("Show one hand")
@@ -80,7 +86,10 @@ class Engine:
             labels = [UNKNOWN] * len(hands)
         else:
             fast = (
-                self.mode == "image3d" and not self.diagnostics and self.model is None
+                self.mode == "image3d"
+                and not self.diagnostics
+                and not self.strict
+                and self.model is None
             )
             views = hands[0].views(image_first_only=fast)
             mode = views.select(self.mode, self.switch_deg)
@@ -89,6 +98,11 @@ class Engine:
                 geometry += f" · {getattr(views, mode).local.palm_orientation:.0f}°"
                 if mode != self.mode and self.mode != "auto":
                     geometry += " fallback"
+            quality = (
+                self.reliability.measure(hands[0], views, now)
+                if self.strict or self.diagnostics
+                else None
+            )
             measured = perf_counter_ns()
             d = decide(
                 views,
@@ -101,6 +115,8 @@ class Engine:
             )
             d = guard_palm(d, views, self.adaptive)
             if trace is not None:
+                trace["quality"] = quality
+                trace["candidate_pose"] = candidate(hands[0], views.image3d)
                 trace["views"] = views
                 trace["rules"] = {
                     m: classify(getattr(views, m).features, self.limits) for m in MODES
@@ -110,10 +126,15 @@ class Engine:
                     trace["margin"] = self.adaptive.margin
                 elif self.model is not None:
                     trace["margin"] = self.model.settings.margin
+            if self.strict and not quality.usable:
+                d = reject(
+                    quality.warnings[0], d.score, quality.disagreement or d.conflict
+                )
             classified = perf_counter_ns()
             key = (views.handedness, mode, d.label)
             if d.label not in GESTURES or key != self.previous:
-                self.interrupt()
+                self.gate.interrupt()
+                self.interrupt_stability()
             if d.label in GESTURES:
                 self.count += 1
                 self.previous = key
@@ -123,6 +144,12 @@ class Engine:
         progress = self.gate.progress
         if len(hands) == 1 and d.label != UNKNOWN and self.count < 3:
             status = "Checking pose…"
+        if len(hands) == 1 and self.strict and not quality.usable:
+            status = (
+                quality.warnings[0]
+                if not quality.disagreement
+                else "Face the camera and hold your hand still"
+            )
         end = perf_counter_ns()
         return Update(
             d,
