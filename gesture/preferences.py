@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import re
 
 from .communication import DEFAULT_PHRASES
 from .vocabulary import validate_mapping
@@ -44,9 +45,16 @@ class Preferences:
     volume: int = 90
     phrases: dict = field(default_factory=DEFAULT_PHRASES.copy)
 
+    language: str = ""
+
     def __post_init__(self):
         if (
-            type(self.camera) is not int
+            not isinstance(self.language, str)
+            or (
+                self.language
+                and not re.fullmatch(r"[a-zA-Z]{2,3}(-[a-zA-Z]{2})?", self.language)
+            )
+            or type(self.camera) is not int
             or not 0 <= self.camera <= 9
             or type(self.dark) is not bool
             or type(self.volume) is not int
@@ -64,5 +72,5 @@ class Preferences:
             return cls(**json.loads(Path(path).read_text(encoding="utf-8"))), ""
         except FileNotFoundError:
             return cls(), ""
-        except (TypeError, ValueError, OSError):
+        except (TypeError, ValueError, OSError, RecursionError):
             return cls(), "Settings could not be read. Using defaults for this session."

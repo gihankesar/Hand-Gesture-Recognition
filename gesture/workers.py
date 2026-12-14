@@ -91,6 +91,7 @@ class Voice(Thread):
         self.closing = Event()
         self.generation = 0
         self.volume = 100
+        self.language = ""
         self.dispatch_ms = None
         self.wait_ms = None
         self.playback_ms = None
@@ -125,8 +126,12 @@ class Voice(Thread):
                 if getattr(sys, "frozen", False)
                 else [sys.executable, "-m", "gesture.sapi", str(self.volume)]
             )
+            if self.language:
+                backend.command.append(self.language)
         elif Path(original[0]).stem in ("espeak", "espeak-ng"):
             backend.command = [*original, "-a", str(self.volume)]
+            if self.language:
+                backend.command.extend(["-v", self.language])
 
     def run(self):
         backend = None

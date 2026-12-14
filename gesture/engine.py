@@ -230,6 +230,19 @@ class Output:
             self.speech.speak(phrase)
         return phrase
 
+    def commit(self, text):
+        """Explicit confirmation of a single user-authored composition."""
+        if (
+            not isinstance(text, str)
+            or not text.strip()
+            or not text.isprintable()
+            or len(text) > 160
+        ):
+            raise ValueError("Enter a printable message of up to 160 characters")
+        self.transcript.messages.append(text)
+        if self.enabled:
+            self.speech.speak(text)
+
     def set_voice(self, enabled):
         self.enabled = enabled
         if not enabled:

@@ -5,6 +5,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, font, ttk
 
+from desktop.board import Board
 from desktop.window import DARK, LIGHT, Window
 from gesture.config import add_options, configure
 from gesture.interface import load_phrases
@@ -23,6 +24,7 @@ class App(Window):
         *,
         dark=False,
         volume=90,
+        language="",
         settings=None,
     ):
         super().__init__(engine, description, phrases, camera, dark)
@@ -33,9 +35,12 @@ class App(Window):
         )
         self.settings = settings
         self.output.speech.volume = volume
+        self.output.speech.language = language
         self.active = dict(ACTIVE)
         if engine.personal:
             self.active.update({e.label: e for e in engine.personal.entries})
+        self.composing = False
+        self.large = False
         self.practice = False
         self.target = tk.StringVar(value=next(iter(ACTIVE)))
         self.grid_columnconfigure(0, weight=1)
@@ -43,6 +48,15 @@ class App(Window):
         self.bind("<Control-z>", lambda e: self.edit(self.output.undo))
         self.bind("<Control-s>", lambda e: self.export())
         self.bind("<F1>", lambda e: self.toggle_practice())
+        self.bind("<F2>", lambda e: self.toggle_board())
+        self.bind(
+            "<F11>",
+            lambda e: self.attributes(
+                "-fullscreen", not self.attributes("-fullscreen")
+            ),
+        )
+        self.bind("<Control-l>", lambda e: self.large_text())
+        self.bind("<F3>", lambda e: self.guide())
         self.build()
         # The old App constructor is still used by embedding and smoke tests.
         self.diagnostics = tk.BooleanVar(value=developer)
@@ -76,7 +90,7 @@ class App(Window):
             lambda: self.output.set_voice(self.voice.get()),
         )
         self.speak_button.pack(side="right", padx=5)
-        subtitle = tk.Frame(self, bg=c["accent"], height=118)
+        self.subtitle = subtitle = tk.Frame(self, bg=c["accent"], height=118)
         subtitle.grid(row=1, column=0, sticky="ew", padx=22, pady=(0, 14))
         subtitle.pack_propagate(False)
         self.label(subtitle, "LATEST MESSAGE", 13, "highlight", True).pack(
@@ -155,13 +169,21 @@ class App(Window):
         controls = tk.Frame(self, bg=c["bg"])
         controls.grid(row=4, column=0, sticky="ew", padx=22, pady=(14, 6))
         self.controls(controls)
+        self.mode_button = self.button(
+            controls, "Compose", self.toggle_board, compact=True
+        )
+        self.mode_button.pack(side="left", padx=4)
+        self.button(controls, "Guide", self.guide, compact=True).pack(side="left")
         self.notice = self.label(
             self,
-            "Ctrl + Enter to start or pause    ·    Esc to stop    ·    F1 to practice",
+            "Ctrl + Enter to start or pause   ·   Esc to stop   ·   F1 practice   ·   F2 compose   ·   F11 full screen",
             14,
             "muted",
         )
         self.notice.grid(row=5, column=0, sticky="ew", padx=22, pady=(2, 10))
+        self.board = Board(
+            self, self.settings.with_name("board.json") if self.settings else None
+        )
         self.debug = self.label(self, "")
         self.buttons(self.worker is not None)
         if self.worker and self.worker.paused:
@@ -170,7 +192,7 @@ class App(Window):
 
     def size_caption(self):
         width = max(100, self.caption.winfo_width() - 6)
-        for size in (38, 32, 26, 22, 18, 16, 14):
+        for size in ((60, 52, 44) if self.large else ()) + (38, 32, 26, 22, 18, 16, 14):
             f = font.Font(self, font=self.face(size, True))
             if f.measure(self.caption["text"]) <= width or (
                 f.measure(self.caption["text"]) < width * 1.8
@@ -222,12 +244,69 @@ class App(Window):
         for b in (self.undo_button, self.clear_button, self.export_button):
             b.configure(state="normal" if messages else "disabled")
 
+        self.mode_button.configure(
+            text="Immediate" if self.composing else "Compose",
+            state="disabled" if self.practice else "normal",
+        )
+        self.practice_button.configure(state="disabled" if self.composing else "normal")
+        if self.composing:
+            self.board.place(x=0, y=0, relwidth=1, relheight=1)
+            self.board.lift()
+        else:
+            self.board.place_forget()
+
+    def large_text(self):
+        self.large = not self.large
+        self.subtitle.configure(height=145 if self.large else 118)
+        self.size_caption()
+
+    def guide(self):
+        if self.worker and not self.worker.paused:
+            self.pause()
+        box = tk.Toplevel(self, bg=self.colors["card"])
+        box.title("Using Gesture Communicator")
+        box.transient(self)
+        self.label(box, "Start a conversation", 22, bold=True).pack(
+            anchor="w", padx=22, pady=14
+        )
+        for line in [
+            "1   Start the camera. Show one hand with your wrist visible. Choose Practice (F1) to learn each pose.",
+            "2   Hold steady until your message appears. Change pose for the next message or lower your hand to repeat.",
+            "3   Choose Compose (F2) to draft a message. Add gestures, type or pick phrases. Only Send commits a draft. Speak messages reads it aloud when enabled.",
+            "4   Settings changes your five phrases, voice and theme. Ctrl+L toggles larger subtitles. F11 switches full screen.",
+            "5   Esc stops the camera. Ctrl+Z undoes a message. Ctrl+S saves text locally. Nothing is uploaded.",
+        ]:
+            self.label(box, line, 16, wraplength=475).pack(anchor="w", padx=22, pady=7)
+        b = self.button(box, "Got it", box.destroy, True)
+        b.pack(pady=14)
+        box.grab_set()
+        b.focus_set()
+        box.bind("<Escape>", lambda e: box.destroy())
+
+    def toggle_board(self):
+        if self.practice:
+            return
+        if self.worker and not self.worker.paused:
+            self.worker.pause(True)
+            self.flush_confirmed()
+            self.worker.pause(False)
+        self.composing = not self.composing
+        self.board.reload()
+        self.refresh()
+        self.notice.configure(
+            text="Draft only. Send commits your words. Speech follows Speak messages."
+            if self.composing
+            else "Immediate mode. Each confirmed gesture sends one message."
+        )
+
     def next_pose(self):
         names = list(self.active)
         self.target.set(names[(names.index(self.target.get()) + 1) % len(names)])
         self.refresh()
 
     def toggle_practice(self):
+        if self.composing:
+            return
         if self.worker and not self.worker.paused:
             self.worker.pause(True)
             self.flush_confirmed()
@@ -240,7 +319,9 @@ class App(Window):
         self.refresh()
 
     def receive(self, label):
-        if self.practice:
+        if self.composing:
+            self.board.append(self.output.transcript.phrases[label])
+        elif self.practice:
             self.caption.configure(
                 text="Well done!"
                 if label == self.target.get()
@@ -257,7 +338,9 @@ class App(Window):
             self.debug.configure(text=f"{fps:.1f} FPS")
 
     def edit(self, action):
-        if not self.practice:
+        if self.composing:
+            self.board.undo()
+        elif not self.practice:
             action()
             self.refresh()
 
@@ -316,23 +399,62 @@ class App(Window):
             field.grid(row=i, column=1, padx=16, pady=6, sticky="ew")
             fields[name] = field
         row = len(fields) + 2
+        self.label(box, "Voice language").grid(row=row, column=0, sticky="w", padx=16)
+        language = ttk.Combobox(
+            box,
+            values=(
+                "Default",
+                "en",
+                "en-GB",
+                "en-US",
+                "es",
+                "fr",
+                "de",
+                "it",
+                "hi",
+                "si",
+                "ta",
+                "ja",
+                "pt",
+                "zh",
+            ),
+            font=self.face(16),
+        )
+        language.set(self.output.speech.language or "Default")
+        language.grid(row=row, column=1, sticky="ew", padx=16, pady=4)
+        row += 1
         warning = self.label(box, "", 14, "alert")
         warning.grid(row=row, column=0, columnspan=2, padx=10, pady=4)
 
         def apply():
             try:
                 phrases = validate_mapping({k: v.get() for k, v in fields.items()})
+                code = language.get().strip()
+                code = "" if code == "Default" else code
+                try:
+                    Preferences(language=code)
+                except ValueError:
+                    raise ValueError(
+                        "Choose Default or a language code such as en-US"
+                    ) from None
             except ValueError as error:
                 warning.configure(text=str(error))
                 return
             self.output.transcript.phrases = self.engine.phrases(phrases)
             self.output.speech.volume = volume.get()
+            self.output.speech.language = code
             self.colors = DARK if dark.get() else LIGHT
             box.destroy()
             self.photo = None
+            draft = self.board.value()
+            cards = self.board.cards
             for widget in self.winfo_children():
                 widget.destroy()
             self.build()
+            self.board.cards = cards
+            self.board.append(draft)
+            if self.large:
+                self.subtitle.configure(height=145)
             if self.worker:
                 self.pose.configure(text="Paused")
                 self.status.configure(text="Choose Resume to continue.")
@@ -352,6 +474,7 @@ class App(Window):
                     self.colors is DARK,
                     self.output.speech.volume,
                     {k: self.output.transcript.phrases[k] for k in ACTIVE},
+                    language=self.output.speech.language,
                 ).save(self.settings)
             except OSError:
                 self.notice.configure(
@@ -387,6 +510,7 @@ def main(argv=None):
                 camera,
                 dark=prefs.dark,
                 volume=prefs.volume,
+                language=prefs.language,
                 settings=None if warning or args.phrases else settings,
             )
         if warning or description.startswith("Fallback"):
@@ -410,6 +534,6 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--sapi-child"]:
         from gesture.sapi import speak
 
-        speak(sys.argv[2])
+        speak(*sys.argv[2:])
     else:
         main()

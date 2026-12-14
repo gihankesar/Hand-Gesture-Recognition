@@ -167,3 +167,62 @@ class DesktopTests(unittest.TestCase):
                 app.output.transcript.messages, ["Please wait.", "Look there."]
             )
             speak.assert_not_called()
+
+    def test_composition_does_not_send_until_committed(self):
+        from gui_hybrid import App
+
+        app = self.app = App(Engine(), "Rules", DEFAULT_PHRASES)
+        app.geometry("820x600")
+        app.update()
+        app.toggle_board()
+        app.large_text()
+        app.update()
+        app.output.enabled = True
+        with patch.object(app.output.speech, "speak") as speak:
+            app.receive("Fist")
+            app.receive("Point")
+            app.board.undo()
+            self.assertEqual(app.board.value(), "Please wait.")
+            app.board.append("Gracias.")
+            app.toggle_board()
+            app.toggle_board()
+            speak.assert_not_called()
+            self.assertEqual(app.output.transcript.messages, [])
+            app.board.send()
+            speak.assert_called_once_with("Please wait. Gracias.")
+            self.assertEqual(app.caption["text"], "Please wait. Gracias.")
+            self.assertEqual(app.board.value(), "")
+            app.board.append("not sent")
+            app.board.cancel()
+            app.board.send()
+            self.assertEqual(len(app.output.transcript.messages), 1)
+            app.board.category.set("Frequent")
+            app.board.reload()
+            self.assertEqual(app.board.picker.get(), "Please wait. Gracias.")
+
+
+class LanguageTests(unittest.TestCase):
+    def test_offline_voice(self):
+        from gesture.sapi import choose
+
+        voices = [
+            SimpleNamespace(id="a", languages=[b"\x05en_US"]),
+            SimpleNamespace(id="b", languages=["ta-IN"]),
+        ]
+        self.assertEqual(choose(voices, "en"), "a")
+        self.assertEqual(choose(voices, "ta-IN"), "b")
+        with self.assertRaises(ValueError):
+            choose(voices, "es")
+        with self.assertRaises(ValueError):
+            Preferences(language="../bad")
+
+    def test_custom_board(self):
+        from desktop.board import load_cards
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "board.json"
+            path.write_text('["ආයුබෝවන්","வணக்கம்"]', encoding="utf8")
+            self.assertEqual(load_cards(path)[1], "வணக்கம்")
+            path.write_text("[null]")
+            with self.assertRaises(ValueError):
+                load_cards(path)
