@@ -24,7 +24,7 @@ def add_options(parser):
     )
     parser.add_argument("--geometry", choices=(*MODES, "auto"), default="image3d")
     parser.add_argument("--phrases", type=Path)
-    parser.add_argument("--hold-ms", type=int, default=500)
+    parser.add_argument("--hold-ms", type=int, default=450)
     parser.add_argument("--release-ms", type=int, default=350)
 
 

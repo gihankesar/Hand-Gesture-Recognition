@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from time import perf_counter_ns
 
-from .communication import Confirmation, Transcript
+from .communication import Transcript
+from .continuous import ContinuousConfirmation
 from .decisions import Decision, decide, guard_palm, reject
 from .rules import GESTURES, NO_HAND, UNKNOWN
 from .views import MODES
@@ -23,7 +24,7 @@ class Engine:
     """Require three consistent observations, then an uninterrupted hold."""
 
     def __init__(
-        self, model=None, mode="image3d", hold_ms=500, release_ms=350, adaptive=None
+        self, model=None, mode="image3d", hold_ms=450, release_ms=350, adaptive=None
     ):
         if mode not in (*MODES, "auto"):
             raise ValueError("Invalid geometry")
@@ -32,7 +33,7 @@ class Engine:
         self.model = model
         self.adaptive = adaptive
         self.mode = mode
-        self.gate = Confirmation(hold_ms, release_ms)
+        self.gate = ContinuousConfirmation(hold_ms, release_ms)
         self.interrupt()
 
     def interrupt(self):
@@ -79,16 +80,9 @@ class Engine:
             labels = [d.label if self.count >= 3 else UNKNOWN]
         event = self.gate.update(labels, now)
         status = self.gate.status
-        progress = 0.0
-        if self.gate.latched:
-            progress = 1.0
-        elif len(hands) == 1:
-            if d.label == UNKNOWN:
-                status = "Uncertain · " + d.reason
-            elif self.count < 3:
-                status = "Checking pose…"
-            else:
-                progress = min(1.0, (now - self.gate.since) / self.gate.hold_ms)
+        progress = self.gate.progress
+        if len(hands) == 1 and d.label != UNKNOWN and self.count < 3:
+            status = "Checking pose…"
         return Update(
             d, status, event, progress, geometry, (perf_counter_ns() - start) / 1e6
         )
