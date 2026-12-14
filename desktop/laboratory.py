@@ -18,27 +18,42 @@ def analyze(paths, options, folder, cancel, refit=False):
     """Run from an I/O thread, never importing Tk or fitting in that thread."""
     mode = options["Data"]
     motion = mode == "Motion"
+    search = options["Algorithm"] == "Search" and not motion
     legacy = mode == "V2 CSV"
     if not paths:
         raise ValueError("Choose at least two sessions or participants.")
-    if refit and (legacy or motion or options["Algorithm"] == "Compare"):
+    if refit and (legacy or motion or search or options["Algorithm"] == "Compare"):
         raise ValueError("Refit requires a single static model on raw sessions.")
     folder.mkdir(parents=True, exist_ok=False)
     report = folder / "metrics.json"
     command = [sys.executable]
     if getattr(sys, "frozen", False):
-        command.extend(["--analysis-child", "motion" if motion else "static"])
+        command.extend(
+            [
+                "--analysis-child",
+                "motion" if motion else "search" if search else "static",
+            ]
+        )
     else:
         command.append(
             str(
                 Path(__file__).resolve().parents[1]
-                / ("evaluate_motion.py" if motion else "evaluate_hybrid.py")
+                / (
+                    "evaluate_motion.py"
+                    if motion
+                    else "run_experiments.py"
+                    if search
+                    else "evaluate_hybrid.py"
+                )
             )
         )
     command.extend(str(Path(p).resolve()) for p in paths)
     command.extend(["--report", str(report)])
     if motion:
         command.extend(["--limit", options["DTW limit"]])
+    elif search:
+        if legacy:
+            command.append("--legacy")
     else:
         if legacy:
             command.append("--legacy")
@@ -130,6 +145,24 @@ def matrix(result):
     ]
     for label, row in zip(labels, result["confusion"]):
         lines.append(label + "    " + "      ".join(str(v) for v in row))
+    lines.extend(["", "Per class · precision / recall / F1"])
+    for name, v in result.get("by_class", {}).items():
+        lines.append(
+            f"{name}   {v['precision']:.2f} / {v['recall']:.2f} / {v['f1']:.2f}"
+        )
+    for condition, groups in result.get("conditions", {}).items():
+        lines.append(
+            condition
+            + " · "
+            + ", ".join(f"{k} {v['accuracy']:.0%}" for k, v in groups.items())
+        )
+    for fold in result.get("folds", []):
+        lines.append(f"Held out {fold['group']}    {fold['correct']}/{fold['test']}")
+    if result.get("configuration"):
+        lines.append(str(result["configuration"]))
+        lines.append(
+            f"Prediction p95 {result['p95_ms']:.2f} ms    RSS {result['fit_process_rss_mib']:.0f} MiB"
+        )
     return "\n".join(lines)
 
 
@@ -153,7 +186,7 @@ class Laboratory:
         for index, (key, values) in enumerate(
             [
                 ("Data", ("V2 CSV", "Static", "Motion")),
-                ("Algorithm", (*ALGORITHMS, "Compare")),
+                ("Algorithm", (*ALGORITHMS, "Compare", "Search")),
                 ("View", REPRESENTATIONS),
                 ("Features", ("geometry", *(v for v in FAMILIES if v != "geometry"))),
                 ("Margin", "0.2"),
@@ -201,7 +234,7 @@ class Laboratory:
         self.display.pack(side="left", fill="both", expand=True)
         app.show(
             self.display,
-            "Choose Compare to test all algorithms. V2 covers two classes only. Static needs paired landmark files. Motion uses only the DTW limit.\n\nRefit validates before training on all known rows. Import only your own trusted models. Restore returns to the launch strategy.",
+            "Choose Compare for one configuration across algorithms. Search uses a preset grid, including feature selection, routing and an eight-unit neural network. Search ignores the individual settings. V2 covers two classes only. Static needs paired landmark files. Motion uses only the DTW limit.\n\nRefit validates before training on all known rows. Import only your own trusted models. Restore returns to the launch strategy.",
         )
 
     def pick(self):

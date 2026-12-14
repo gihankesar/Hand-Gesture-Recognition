@@ -121,6 +121,9 @@ def evaluate(samples, build):
                 train=len(training),
                 test=len(validation),
                 correct=correct,
+                metrics=metrics(
+                    actual[-len(validation) :], predicted[-len(validation) :]
+                ),
             )
         )
     return dict(

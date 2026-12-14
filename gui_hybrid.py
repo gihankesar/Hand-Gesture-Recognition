@@ -526,7 +526,10 @@ def main(argv=None):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--analysis-child"]:
         sys.argv.pop(1)
-        if sys.argv.pop(1) == "motion":
+        child = sys.argv.pop(1)
+        if child == "search":
+            from run_experiments import main as analyze
+        elif child == "motion":
             from evaluate_motion import main as analyze
         else:
             from evaluate_hybrid import main as analyze
