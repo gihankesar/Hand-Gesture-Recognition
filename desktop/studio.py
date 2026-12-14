@@ -43,6 +43,8 @@ class Studio(Window):
         header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=12)
         self.label(header, "Gesture Studio", 23, bold=True).pack(side="left")
         self.explorer = None
+        self.wizard = None
+        self.previous_profile = None
         self.button(header, "Explore 3D", self.explore, compact=True).pack(
             side="left", padx=20
         )
@@ -125,7 +127,10 @@ class Studio(Window):
             self.output.set_voice(False)
 
     def collecting(self):
-        return self.book.select() in (str(self.dataset.tab), str(self.teach.tab))
+        return self.wizard is not None or self.book.select() in (
+            str(self.dataset.tab),
+            str(self.teach.tab),
+        )
 
     def pause(self):
         self.dataset.cancel()
@@ -217,6 +222,8 @@ class Studio(Window):
 
     def render(self, frame, update, fps):
         self.dataset.observe(frame)
+        if self.wizard:
+            self.wizard.observe(frame, update)
         if self.explorer:
             self.explorer.observe(frame.hands, update)
         if self.book.select() == str(self.teach.tab):
@@ -364,12 +371,35 @@ class Studio(Window):
         if not self.monitor.recording:
             self.record.configure(text="Record benchmark")
 
+    def guided(self):
+        if self.wizard:
+            self.wizard.lift()
+            return
+        from .wizard import Wizard
+
+        self.voice.set(False)
+        self.output.set_voice(False)
+        self.wizard = Wizard(self)
+
+    def rollback(self):
+        if self.previous_profile:
+            self.fill(self.previous_profile)
+            self.message("Previous settings restored to form. Apply to activate.")
+        else:
+            self.message("No previous profile in this session.")
+
     def build_calibration(self):
         frame = self.calibration
         frame.columnconfigure(1, weight=1)
         self.label(frame, "Calibration", 18, bold=True).grid(
             row=0, column=0, sticky="w"
         )
+        tools = self.panel(frame)
+        tools.grid(row=0, column=1, sticky="e")
+        self.button(tools, "Guided setup", self.guided, compact=True).pack(
+            side="left", padx=3
+        )
+        self.button(tools, "Roll back", self.rollback, compact=True).pack(side="left")
         self.fields = {}
         items = [
             "mode",
@@ -438,7 +468,9 @@ class Studio(Window):
         if self.worker:
             return self.message("Stop the camera before applying changes.")
         try:
-            self.profile().apply(self.engine)
+            profile = self.profile()
+            self.previous_profile = Calibration.current(self.engine)
+            profile.apply(self.engine)
             self.message("Calibration applied.")
         except ValueError as exc:
             self.message(exc, True)
@@ -466,6 +498,8 @@ class Studio(Window):
 
     def close(self):
         self.lab.cancel.set()
+        if self.wizard:
+            self.wizard.close()
         if self.explorer:
             self.explorer.close()
         self.io.shutdown(wait=False, cancel_futures=True)
