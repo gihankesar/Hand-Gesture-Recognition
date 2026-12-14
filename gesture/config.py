@@ -24,6 +24,11 @@ def add_options(parser):
     )
     parser.add_argument("--geometry", choices=(*MODES, "auto"), default="image3d")
     parser.add_argument("--phrases", type=Path)
+    parser.add_argument(
+        "--profile",
+        type=Path,
+        help="Apply a Studio calibration profile after other geometry and timing options",
+    )
     parser.add_argument("--hold-ms", type=int, default=450)
     parser.add_argument("--release-ms", type=int, default=350)
 
@@ -52,6 +57,14 @@ def configure(args):
                 description = "Fallback · palm data invalid"
         else:
             description = "Fallback · palm data missing"
-    return Engine(
-        model, args.geometry, args.hold_ms, args.release_ms, adaptive
-    ), description
+    engine = Engine(model, args.geometry, args.hold_ms, args.release_ms, adaptive)
+    if getattr(args, "profile", None):
+        from .calibration import Calibration
+
+        try:
+            Calibration.read(args.profile).apply(engine)
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Check your calibration file or omit --profile. {exc}"
+            ) from exc
+    return engine, description

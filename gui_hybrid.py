@@ -227,6 +227,7 @@ class App(Window):
     def toggle_practice(self):
         if self.worker and not self.worker.paused:
             self.worker.pause(True)
+            self.flush_confirmed()
             self.worker.pause(False)
         self.output.speech.stop()
         self.practice = not self.practice

@@ -82,8 +82,10 @@ def details(update):
     ml = trace.get("model")
     margin = trace.get("margin")
     model = ml.label if ml else "inactive"
+    disagreement = d.conflict
     if "thumb" in trace:
         s = trace["thumb"]
+        disagreement = s is not None and s < -margin
         model = (
             "unavailable"
             if s is None
@@ -97,7 +99,7 @@ def details(update):
     lines = [
         f"{update.geometry}    |    Rule {trace.get('rule', '—')}    |    Model {model}",
         f"Final {d.label}    |    Score {score}    |    Threshold {margin if margin is not None else '—'}",
-        f"{'Disagreement  ·  ' if d.conflict else ''}{d.reason}",
+        f"{'Disagreement  ·  ' if disagreement else ''}{d.reason}",
         f"Candidate {update.candidate or '—'}    |    Confirmed {update.confirmed or '—'}",
     ]
     views = trace.get("views")

@@ -148,3 +148,22 @@ class DesktopTests(unittest.TestCase):
             data.undo()
             wait()
             self.assertEqual(data.guide.index, 0)
+
+    def test_pause_and_stop_preserve_committed_text_silently(self):
+        from gui_hybrid import App
+        from gesture.workers import CameraWorker
+
+        app = self.app = App(Engine(), "Rules", DEFAULT_PHRASES)
+        app.update()
+        app.worker = worker = CameraWorker(0, app.engine)
+        app.output.enabled = True
+        with patch.object(app.output.speech, "speak") as speak:
+            worker.events.put(("event", worker.epoch, "Fist"))
+            app.pause()
+            app.pause()
+            worker.events.put(("event", worker.epoch, "Point"))
+            app.stop()
+            self.assertEqual(
+                app.output.transcript.messages, ["Please wait.", "Look there."]
+            )
+            speak.assert_not_called()

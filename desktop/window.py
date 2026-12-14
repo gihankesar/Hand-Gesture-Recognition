@@ -207,12 +207,31 @@ class Window(tk.Tk):
         self.status.configure(text="Keep one hand in view.")
         self.worker.start()
 
+    def flush_confirmed(self):
+        """A session boundary cancels speech and partial holds, never committed text."""
+        enabled = self.output.enabled
+        self.output.enabled = False
+        try:
+            while True:
+                try:
+                    kind, _, value = self.worker.events.get_nowait()
+                except Empty:
+                    break
+                if kind == "error":
+                    self.error = value
+                    self.worker.stop_event.set()
+                else:
+                    self.receive(value)
+        finally:
+            self.output.enabled = enabled
+
     def pause(self):
         if not self.worker or self.worker.stop_event.is_set():
             return
         paused = not self.worker.paused
         self.worker.pause(paused)
         self.output.speech.stop()
+        self.flush_confirmed()
         self.pause_button.configure(text="Resume" if paused else "Pause")
         self.pose.configure(
             text="Paused" if paused else "Resuming…", fg=self.colors["ink"]
@@ -227,7 +246,9 @@ class Window(tk.Tk):
     def stop(self):
         self.output.speech.stop()
         if self.worker:
-            self.worker.stop_event.set()
+            with self.worker.lock:
+                self.worker.stop_event.set()
+            self.flush_confirmed()
             self.status.configure(text="Stopping camera…")
             self.pause_button.configure(state="disabled")
             self.stop_button.configure(state="disabled")
