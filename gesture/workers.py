@@ -98,6 +98,11 @@ class Voice(Thread):
         self.start()
 
     def speak(self, phrase):
+        if self.closing.is_set() or not self.is_alive():
+            self.errors.put(
+                "Speech stopped. Restart the application to retry. Text is active."
+            )
+            return
         try:
             self.requests.put_nowait((self.generation, perf_counter(), phrase))
         except Full:
@@ -164,6 +169,8 @@ class Voice(Thread):
                     continue
                 if self.cancel.is_set():
                     self.cancel.clear()
+                if generation != self.generation or self.closing.is_set():
+                    continue
                 if backend is None:
                     backend = Speech(True)
                     original = backend.command
@@ -171,13 +178,17 @@ class Voice(Thread):
                     self._volume(backend, original)
                 started = perf_counter()
                 self.wait_ms = (started - queued) * 1000
+                if generation != self.generation or self.closing.is_set():
+                    continue
                 backend.speak(phrase)
                 self.dispatch_ms = (perf_counter() - started) * 1000
                 if not backend.command:
                     self.errors.put("Speech unavailable. Text remains active.")
                     backend = None
-        except Exception as error:
-            self.errors.put(str(error))
+        except Exception:
+            self.errors.put(
+                "Speech interrupted. Restart the application to retry. Text is active."
+            )
         finally:
             if backend:
                 backend.stop()

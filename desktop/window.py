@@ -3,11 +3,13 @@
 from queue import Empty
 import time
 import tkinter as tk
-from tkinter import font, ttk
+from tkinter import font, ttk, filedialog
+from pathlib import Path
 
 from PIL import Image, ImageTk, ImageOps
 
 from gesture.engine import Output
+from gesture.support import Journal
 from gesture.workers import CameraWorker, Voice
 
 LIGHT = dict(
@@ -46,6 +48,8 @@ class Window(tk.Tk):
             "Helvetica",
         )
         self.engine = engine
+        self.journal = Journal()
+        self.bind("<F4>", lambda e: self.support())
         self.description = description
         self.output = Output(engine.phrases(phrases), Voice())
         self.worker = self.photo = None
@@ -62,6 +66,26 @@ class Window(tk.Tk):
         )
         self.bind_class("Button", "<Return>", lambda e: e.widget.invoke())
         self.after(20, self.tick)
+
+    def support(self):
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save device versions and event codes locally",
+            initialfile="gesture-support.json",
+            defaultextension=".json",
+        )
+        if path:
+            try:
+                if Path(path).exists() or Path(path).suffix.lower() != ".json":
+                    raise ValueError
+                self.journal.export(path, self.worker)
+                self.notice.configure(
+                    text="Support report saved locally. No messages, files or landmarks included."
+                )
+            except (ValueError, OSError):
+                self.notice.configure(
+                    text="Choose a new JSON file in a writable folder."
+                )
 
     def face(self, size, bold=False):
         return self.family, -size, "bold" if bold else "normal"
@@ -205,7 +229,14 @@ class Window(tk.Tk):
         self.placeholder()
         self.pose.configure(text="Starting…", fg=self.colors["ink"])
         self.status.configure(text="Keep one hand in view.")
-        self.worker.start()
+        self.journal.add("start")
+        try:
+            self.worker.start()
+        except RuntimeError:
+            self.error = (
+                "Could not start camera worker. Close other applications and try again."
+            )
+            self.finish()
 
     def flush_confirmed(self):
         """A session boundary cancels speech and partial holds, never committed text."""
@@ -230,6 +261,7 @@ class Window(tk.Tk):
             return
         paused = not self.worker.paused
         self.worker.pause(paused)
+        self.journal.add("pause" if paused else "resume")
         self.output.speech.stop()
         self.flush_confirmed()
         self.pause_button.configure(text="Resume" if paused else "Pause")
@@ -254,6 +286,7 @@ class Window(tk.Tk):
             self.stop_button.configure(state="disabled")
 
     def finish(self):
+        self.journal.finish(self.worker, self.error)
         self.worker = None
         self.photo = None
         self.buttons(False)
@@ -315,6 +348,7 @@ class Window(tk.Tk):
         try:
             self.poll()
             if not self.output.speech.errors.empty():
+                self.journal.add("speech_warning")
                 error = self.output.speech.errors.get_nowait()
                 self.voice.set(False)
                 self.output.set_voice(False)
@@ -332,6 +366,12 @@ class Window(tk.Tk):
                         self.stop()
                     elif worker.epoch == epoch and not worker.paused:
                         self.receive(value)
+                if not worker.stop_event.is_set() and not worker.is_alive():
+                    self.journal.add("worker_exit")
+                    self.error = (
+                        "Camera stopped unexpectedly. Choose Start camera to retry."
+                    )
+                    self.stop()
                 if worker.stop_event.is_set():
                     if not worker.is_alive():
                         self.finish()
@@ -340,6 +380,7 @@ class Window(tk.Tk):
                     self.render(*latest)
                     self.render_ms = (time.perf_counter() - start) * 1000
         except Exception as error:
+            self.journal.add("preview_failure")
             self.error = str(error)
             self.notice.configure(
                 text="Preview interrupted. Stop and restart the camera.",

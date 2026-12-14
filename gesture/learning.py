@@ -175,9 +175,14 @@ def save_model(model, path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation prevents accidental replacement of an earlier experiment.
-    with path.open("xb") as file:
-        file.write((json.dumps(metadata(model)) + "\n").encode())
-        joblib.dump(model, file, compress=3)
+    file = path.open("xb")
+    try:
+        with file:
+            file.write((json.dumps(metadata(model)) + "\n").encode())
+            joblib.dump(model, file, compress=3)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def load_model(path):

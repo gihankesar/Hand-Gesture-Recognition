@@ -24,6 +24,12 @@ def analyze(paths, options, folder, cancel, refit=False):
         raise ValueError("Choose at least two sessions or participants.")
     if refit and (legacy or motion or search or options["Algorithm"] == "Compare"):
         raise ValueError("Refit requires a single static model on raw sessions.")
+    if sum(Path(path).stat().st_size for path in paths) > 64 * 1024**2:
+        raise ValueError("Use up to 64 MiB of session files per run.")
+    if motion and sum(Path(path).stat().st_size for path in paths) > 24 * 1024**2:
+        raise ValueError("Use up to 24 MiB of clips per run.")
+    if not (motion or search) and not 1 <= int(options["Trees"]) <= 500:
+        raise ValueError("Use 1–500 trees per run.")
     folder.mkdir(parents=True, exist_ok=False)
     report = folder / "metrics.json"
     command = [sys.executable]

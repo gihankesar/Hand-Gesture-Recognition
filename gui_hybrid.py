@@ -274,7 +274,7 @@ class App(Window):
             "2   Hold steady until your message appears. Change pose for the next message or lower your hand to repeat.",
             "3   Choose Compose (F2) to draft a message. Add gestures, type or pick phrases. Only Send commits a draft. Speak messages reads it aloud when enabled.",
             "4   Settings changes your five phrases, voice and theme. Ctrl+L toggles larger subtitles. F11 switches full screen.",
-            "5   Esc stops the camera. Ctrl+Z undoes a message. Ctrl+S saves text locally. Nothing is uploaded.",
+            "5   Esc stops the camera. Ctrl+Z undoes a message. Ctrl+S saves text locally. F4 exports a local support report. Nothing is uploaded.",
         ]:
             self.label(box, line, 16, wraplength=475).pack(anchor="w", padx=22, pady=7)
         b = self.button(box, "Got it", box.destroy, True)

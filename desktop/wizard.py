@@ -116,4 +116,5 @@ class Wizard(tk.Toplevel):
 
     def close(self):
         self.app.wizard = None
+        self.app.collection_boundary()
         self.destroy()

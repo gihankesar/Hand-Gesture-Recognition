@@ -108,6 +108,7 @@ class Studio(Window):
         self.dataset = Dataset(self)
         self.lab = Laboratory(self)
         self.teach = Teach(self)
+        self.muted_capture = False
         self.book.bind("<<NotebookTabChanged>>", self.switch)
 
     def explore(self):
@@ -122,7 +123,17 @@ class Studio(Window):
         if self.book.select() != str(self.dataset.tab):
             self.dataset.cancel()
         self.teach.latest = None
-        if self.collecting():
+        self.collection_boundary()
+
+    def collection_boundary(self):
+        current = self.collecting()
+        if self.muted_capture != current:
+            if self.worker and not self.worker.paused:
+                self.worker.pause(True)
+                self.flush_confirmed()
+                self.worker.pause(False)
+            self.muted_capture = current
+        if current:
             self.voice.set(False)
             self.output.set_voice(False)
 
@@ -205,6 +216,7 @@ class Studio(Window):
                 try:
                     done(job.result())
                 except Exception as exc:
+                    self.journal.add("analysis_failure")
                     failed(exc) if failed else self.message(exc, True)
 
     def preview_image(self, frame, update):
@@ -215,7 +227,7 @@ class Studio(Window):
         )
 
     def receive(self, label):
-        if self.collecting():
+        if self.muted_capture or self.collecting():
             return
         super().receive(label)
         self.message("Confirmed   ·   " + self.output.transcript.messages[-1])
@@ -380,6 +392,7 @@ class Studio(Window):
         self.voice.set(False)
         self.output.set_voice(False)
         self.wizard = Wizard(self)
+        self.collection_boundary()
 
     def rollback(self):
         if self.previous_profile:
