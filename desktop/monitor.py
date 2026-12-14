@@ -42,7 +42,7 @@ def overlay(frame, indices):
     return image
 
 
-def projection(hand, view, mode, local, indices, size=(260, 175)):
+def projection(hand, view, mode, local, indices, size=(260, 175), rotation=(0.0, 0.0)):
     """Oblique projection. Basis axes and points use the same transform."""
     image = Image.new("RGB", size, "#0d2130")
     draw = ImageDraw.Draw(image)
@@ -63,7 +63,13 @@ def projection(hand, view, mode, local, indices, size=(260, 175)):
         points = (raw - basis.origin) / basis.scale
         axes = basis.basis.T
     transform = np.array([[1, 0], [0, -1 if local else 1], [0.52, -0.42]])
-    projected = np.vstack([points, axes * 0.6]) @ transform
+    yaw, pitch = np.radians(rotation)
+    sy, cy = np.sin(yaw), np.cos(yaw)
+    sx, cx = np.sin(pitch), np.cos(pitch)
+    rotate = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]) @ np.array(
+        [[1, 0, 0], [0, cx, -sx], [0, sx, cx]]
+    )
+    projected = np.vstack([points, axes * 0.6]) @ rotate @ transform
     extent = np.maximum(np.ptp(projected, axis=0), 0.01)
     scale = min((size[0] - 44) / extent[0], (size[1] - 55) / extent[1])
     xy = (projected - projected.min(axis=0) - extent / 2) * scale + np.array(

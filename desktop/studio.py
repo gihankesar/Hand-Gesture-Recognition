@@ -42,6 +42,10 @@ class Studio(Window):
         header = self.panel(self, "bg")
         header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=12)
         self.label(header, "Gesture Studio", 23, bold=True).pack(side="left")
+        self.explorer = None
+        self.button(header, "Explore 3D", self.explore, compact=True).pack(
+            side="left", padx=20
+        )
         self.source = self.label(header, description, 15, "accent_ink", True)
         self.source.pack(side="right")
         left = self.panel(self)
@@ -104,6 +108,14 @@ class Studio(Window):
         self.teach = Teach(self)
         self.book.bind("<<NotebookTabChanged>>", self.switch)
 
+    def explore(self):
+        if self.explorer:
+            self.explorer.lift()
+        else:
+            from .explorer import Explorer
+
+            self.explorer = Explorer(self)
+
     def switch(self, event):
         if self.book.select() != str(self.dataset.tab):
             self.dataset.cancel()
@@ -118,6 +130,10 @@ class Studio(Window):
     def pause(self):
         self.dataset.cancel()
         self.teach.latest = None
+        if self.explorer and not self.explorer.session:
+            self.explorer.live = ()
+            self.explorer.path.clear()
+            self.explorer.changed()
         self.dataset.last = None
         super().pause()
         for label in self.images:
@@ -130,6 +146,10 @@ class Studio(Window):
     def stop(self):
         self.dataset.cancel()
         self.teach.latest = None
+        if self.explorer and not self.explorer.session:
+            self.explorer.live = ()
+            self.explorer.path.clear()
+            self.explorer.changed()
         self.dataset.last = None
         super().stop()
 
@@ -197,6 +217,8 @@ class Studio(Window):
 
     def render(self, frame, update, fps):
         self.dataset.observe(frame)
+        if self.explorer:
+            self.explorer.observe(frame.hands, update)
         if self.book.select() == str(self.teach.tab):
             self.teach.observe(update)
         start = time.perf_counter()
@@ -444,5 +466,7 @@ class Studio(Window):
 
     def close(self):
         self.lab.cancel.set()
+        if self.explorer:
+            self.explorer.close()
         self.io.shutdown(wait=False, cancel_futures=True)
         super().close()
