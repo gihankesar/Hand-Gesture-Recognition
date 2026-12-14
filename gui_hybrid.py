@@ -33,6 +33,9 @@ class App(Window):
         )
         self.settings = settings
         self.output.speech.volume = volume
+        self.active = dict(ACTIVE)
+        if engine.personal:
+            self.active.update({e.label: e for e in engine.personal.entries})
         self.practice = False
         self.target = tk.StringVar(value=next(iter(ACTIVE)))
         self.grid_columnconfigure(0, weight=1)
@@ -140,7 +143,7 @@ class App(Window):
         self.lesson = tk.Frame(self.right, bg=c["card"])
         self.choices = ttk.Combobox(
             self.lesson,
-            values=list(ACTIVE),
+            values=list(self.active),
             textvariable=self.target,
             state="readonly",
             font=self.face(15),
@@ -188,7 +191,7 @@ class App(Window):
             label = self.target.get()
             self.history_title.configure(text="Practice")
             self.caption.configure(text="Try " + label)
-            self.history.insert("end", ACTIVE[label].description + "\n")
+            self.history.insert("end", self.active[label].description + "\n")
             self.history.insert("end", "This gesture says\n", "hint")
             self.history.insert("end", transcript.phrases[label] + "\n", "latest")
             self.history.insert(
@@ -220,7 +223,7 @@ class App(Window):
             b.configure(state="normal" if messages else "disabled")
 
     def next_pose(self):
-        names = list(ACTIVE)
+        names = list(self.active)
         self.target.set(names[(names.index(self.target.get()) + 1) % len(names)])
         self.refresh()
 
@@ -305,6 +308,8 @@ class App(Window):
             row=1, column=0, columnspan=2, padx=16, pady=8, sticky="w"
         )
         for i, (name, value) in enumerate(self.output.transcript.phrases.items(), 2):
+            if name not in ACTIVE:
+                continue
             self.label(box, name).grid(row=i, column=0, sticky="w", padx=16)
             field = ttk.Combobox(box, values=SHORTCUTS, width=32, font=self.face(16))
             field.set(value)
@@ -320,7 +325,7 @@ class App(Window):
             except ValueError as error:
                 warning.configure(text=str(error))
                 return
-            self.output.transcript.phrases = phrases
+            self.output.transcript.phrases = self.engine.phrases(phrases)
             self.output.speech.volume = volume.get()
             self.colors = DARK if dark.get() else LIGHT
             box.destroy()
@@ -346,7 +351,7 @@ class App(Window):
                     self.camera_id.get(),
                     self.colors is DARK,
                     self.output.speech.volume,
-                    self.output.transcript.phrases,
+                    {k: self.output.transcript.phrases[k] for k in ACTIVE},
                 ).save(self.settings)
             except OSError:
                 self.notice.configure(

@@ -53,12 +53,24 @@ class Engine:
         self.switch_deg = switch_deg
         self.diagnostics = diagnostics
         self.strict = strict
+        self.personal = None
         self.reliability = Reliability()
         self.model = model
         self.adaptive = adaptive
         self.mode = mode
         self.gate = ContinuousConfirmation(hold_ms, release_ms)
         self.interrupt()
+
+    def set_personal(self, model):
+        """Switch while stopped. Always give built-in rules precedence."""
+        self.interrupt()
+        self.personal = model
+        self.gate.supported = frozenset(GESTURES).union(model.meanings if model else ())
+        if self.gate.latched not in self.gate.supported:
+            self.gate.latched = None
+
+    def phrases(self, base):
+        return {**base, **(self.personal.meanings if self.personal else {})}
 
     def interrupt(self):
         self.reliability.reset()
@@ -89,6 +101,7 @@ class Engine:
                 self.mode == "image3d"
                 and not self.diagnostics
                 and not self.strict
+                and self.personal is None
                 and self.model is None
             )
             views = hands[0].views(image_first_only=fast)
@@ -100,7 +113,7 @@ class Engine:
                     geometry += " fallback"
             quality = (
                 self.reliability.measure(hands[0], views, now)
-                if self.strict or self.diagnostics
+                if self.strict or self.diagnostics or self.personal
                 else None
             )
             measured = perf_counter_ns()
@@ -126,16 +139,27 @@ class Engine:
                     trace["margin"] = self.adaptive.margin
                 elif self.model is not None:
                     trace["margin"] = self.model.settings.margin
+            if (
+                self.personal
+                and d.label == UNKNOWN
+                and quality.usable
+                and not d.conflict
+                and mode
+                and classify(getattr(views, mode).features, self.limits) == UNKNOWN
+            ):
+                d = self.personal.predict(views)
+                if trace is not None:
+                    trace["personal"] = d
             if self.strict and not quality.usable:
                 d = reject(
                     quality.warnings[0], d.score, quality.disagreement or d.conflict
                 )
             classified = perf_counter_ns()
             key = (views.handedness, mode, d.label)
-            if d.label not in GESTURES or key != self.previous:
+            if d.label not in self.gate.supported or key != self.previous:
                 self.gate.interrupt()
                 self.interrupt_stability()
-            if d.label in GESTURES:
+            if d.label in self.gate.supported:
                 self.count += 1
                 self.previous = key
             labels = [d.label if self.count >= 3 else UNKNOWN]
@@ -181,7 +205,7 @@ class Output:
         self.enabled = False
 
     def confirm(self, event):
-        if event not in GESTURES:
+        if event in (UNKNOWN, NO_HAND) or event not in self.transcript.phrases:
             return None
         phrase = self.transcript.confirm(event)
         if self.enabled:

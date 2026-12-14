@@ -13,6 +13,8 @@ class ContinuousConfirmation(Confirmation):
     clears the repeat guard. No label history can substitute for a new hold.
     """
 
+    supported = frozenset(GESTURES)
+
     def update(self, labels, now_ms):
         if not math.isfinite(now_ms) or (
             self.last_time is not None and now_ms < self.last_time
@@ -24,7 +26,7 @@ class ContinuousConfirmation(Confirmation):
         label = labels[0] if len(labels) == 1 else UNKNOWN
         if not labels:
             label = NO_HAND
-        elif label not in GESTURES:
+        elif label not in self.supported:
             label = UNKNOWN
         if label != self.candidate:
             self.candidate, self.since = label, now_ms
@@ -53,7 +55,7 @@ class ContinuousConfirmation(Confirmation):
 
     @property
     def progress(self):
-        if self.candidate not in GESTURES:
+        if self.candidate not in self.supported:
             return 0.0
         if self.candidate == self.latched:
             return 1.0

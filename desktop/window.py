@@ -47,7 +47,7 @@ class Window(tk.Tk):
         )
         self.engine = engine
         self.description = description
-        self.output = Output(phrases, Voice())
+        self.output = Output(engine.phrases(phrases), Voice())
         self.worker = self.photo = None
         self.closing = False
         self.error = ""

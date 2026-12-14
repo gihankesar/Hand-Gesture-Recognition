@@ -9,6 +9,7 @@ from tkinter import filedialog, ttk
 
 from PIL import ImageTk
 
+from .teach import Teach
 from .dataset import Dataset
 from .laboratory import Laboratory
 from .monitor import Monitor, details, overlay, projection
@@ -97,17 +98,23 @@ class Studio(Window):
         self.build_calibration()
         self.dataset = Dataset(self)
         self.lab = Laboratory(self)
+        self.teach = Teach(self)
         self.book.bind("<<NotebookTabChanged>>", self.switch)
 
     def switch(self, event):
         if self.book.select() != str(self.dataset.tab):
             self.dataset.cancel()
-        else:
+        self.teach.latest = None
+        if self.collecting():
             self.voice.set(False)
             self.output.set_voice(False)
 
+    def collecting(self):
+        return self.book.select() in (str(self.dataset.tab), str(self.teach.tab))
+
     def pause(self):
         self.dataset.cancel()
+        self.teach.latest = None
         self.dataset.last = None
         super().pause()
         for label in self.images:
@@ -119,6 +126,7 @@ class Studio(Window):
 
     def stop(self):
         self.dataset.cancel()
+        self.teach.latest = None
         self.dataset.last = None
         super().stop()
 
@@ -179,13 +187,15 @@ class Studio(Window):
         )
 
     def receive(self, label):
-        if self.book.select() == str(self.dataset.tab):
+        if self.collecting():
             return
         super().receive(label)
         self.message("Confirmed   ·   " + self.output.transcript.messages[-1])
 
     def render(self, frame, update, fps):
         self.dataset.observe(frame)
+        if self.book.select() == str(self.teach.tab):
+            self.teach.observe(update)
         start = time.perf_counter()
         super().render(frame, update, fps)
         label = update.decision.label

@@ -15,6 +15,11 @@ TRAINING = (
 def add_options(parser):
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
+        "--personal",
+        type=Path,
+        help="Explicitly enable a validated local personal JSON version",
+    )
+    group.add_argument(
         "--rules-only",
         action="store_true",
         help="Disable the bundled Image3D palm check",
@@ -73,4 +78,21 @@ def configure(args):
             raise ValueError(
                 f"Check your calibration file or omit --profile. {exc}"
             ) from exc
+    if getattr(args, "personal", None):
+        from .personal import PersonalModel
+
+        try:
+            engine.set_personal(PersonalModel.load(args.personal))
+            description += " + personal"
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            if not hasattr(args, "developer"):
+                raise ValueError("Cannot verify personal model") from exc
+            description = "Fallback · personal version unavailable"
     return engine, description

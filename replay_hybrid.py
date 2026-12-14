@@ -20,7 +20,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         engine, description = configure(args)
-        phrases = load_phrases(args.phrases)
+        phrases = engine.phrases(load_phrases(args.phrases))
         timings = []
         start = perf_counter()
         for frame in frames(args.video, video=True):
