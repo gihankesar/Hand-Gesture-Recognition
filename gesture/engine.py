@@ -6,7 +6,7 @@ from time import perf_counter_ns
 from .communication import Transcript
 from .continuous import ContinuousConfirmation
 from .decisions import Decision, decide, guard_palm, reject
-from .rules import GESTURES, NO_HAND, UNKNOWN
+from .rules import GESTURES, NO_HAND, UNKNOWN, Thresholds, classify
 from .views import MODES
 
 
@@ -18,18 +18,38 @@ class Update:
     progress: float
     geometry: str
     elapsed_ms: float
+    geometry_ms: float = 0
+    classifier_ms: float = 0
+    temporal_ms: float = 0
+    candidate: str | None = None
+    confirmed: str | None = None
+    diagnostics: dict | None = None
 
 
 class Engine:
     """Require three consistent observations, then an uninterrupted hold."""
 
     def __init__(
-        self, model=None, mode="image3d", hold_ms=450, release_ms=350, adaptive=None
+        self,
+        model=None,
+        mode="image3d",
+        hold_ms=450,
+        release_ms=350,
+        adaptive=None,
+        *,
+        limits=Thresholds(),
+        switch_deg=45,
+        diagnostics=False,
     ):
         if mode not in (*MODES, "auto"):
             raise ValueError("Invalid geometry")
         if model is not None and adaptive is not None:
             raise ValueError("Choose one model")
+        if not 0 <= switch_deg <= 90:
+            raise ValueError("Switch angle must be between 0 and 90")
+        self.limits = limits
+        self.switch_deg = switch_deg
+        self.diagnostics = diagnostics
         self.model = model
         self.adaptive = adaptive
         self.mode = mode
@@ -43,6 +63,8 @@ class Engine:
     def update(self, hands, now):
         start = perf_counter_ns()
         geometry = "—"
+        trace = {} if self.diagnostics else None
+        measured = classified = start
         if (
             self.gate.last_time is not None
             and now - self.gate.last_time > self.gate.max_gap_ms
@@ -57,20 +79,38 @@ class Engine:
             )
             labels = [UNKNOWN] * len(hands)
         else:
-            views = hands[0].views()
-            mode = views.select(self.mode)
+            fast = (
+                self.mode == "image3d" and not self.diagnostics and self.model is None
+            )
+            views = hands[0].views(image_first_only=fast)
+            mode = views.select(self.mode, self.switch_deg)
             geometry = f"{views.handedness} · {mode or 'invalid'}"
             if mode:
                 geometry += f" · {getattr(views, mode).local.palm_orientation:.0f}°"
                 if mode != self.mode and self.mode != "auto":
                     geometry += " fallback"
+            measured = perf_counter_ns()
             d = decide(
                 views,
                 self.model,
                 "agreement" if self.model is not None else "rules",
                 self.mode,
+                limits=self.limits,
+                switch_deg=self.switch_deg,
+                trace=trace,
             )
             d = guard_palm(d, views, self.adaptive)
+            if trace is not None:
+                trace["views"] = views
+                trace["rules"] = {
+                    m: classify(getattr(views, m).features, self.limits) for m in MODES
+                }
+                if self.adaptive and trace.get("rule") == "Open Palm":
+                    trace["thumb"] = d.score
+                    trace["margin"] = self.adaptive.margin
+                elif self.model is not None:
+                    trace["margin"] = self.model.settings.margin
+            classified = perf_counter_ns()
             key = (views.handedness, mode, d.label)
             if d.label not in GESTURES or key != self.previous:
                 self.interrupt()
@@ -83,8 +123,20 @@ class Engine:
         progress = self.gate.progress
         if len(hands) == 1 and d.label != UNKNOWN and self.count < 3:
             status = "Checking pose…"
+        end = perf_counter_ns()
         return Update(
-            d, status, event, progress, geometry, (perf_counter_ns() - start) / 1e6
+            d,
+            status,
+            event,
+            progress,
+            geometry,
+            (end - start) / 1e6,
+            (measured - start) / 1e6,
+            (classified - measured) / 1e6,
+            (end - classified) / 1e6,
+            self.gate.candidate,
+            self.gate.latched,
+            trace,
         )
 
     def interrupt_stability(self):

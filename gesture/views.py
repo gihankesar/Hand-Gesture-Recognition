@@ -81,9 +81,9 @@ def measure(points):
     return View(features, local, "ok")
 
 
-def preferred(tilt):
+def preferred(tilt, switch_deg=SWITCH_DEG):
     """Experimental switch using the Image3D local basis, in degrees."""
-    return "world3d" if tilt >= SWITCH_DEG else "image3d"
+    return "world3d" if tilt >= switch_deg else "image3d"
 
 
 @dataclass(frozen=True)
@@ -92,11 +92,11 @@ class Views:
     world3d: View
     handedness: str = "Unknown"
 
-    def select(self, mode):
+    def select(self, mode, switch_deg=SWITCH_DEG):
         """Choose a usable rule view. Learned features never swap units."""
         if mode == "auto":
             local = self.image3d.local
-            mode = preferred(local.palm_orientation) if local else "world3d"
+            mode = preferred(local.palm_orientation, switch_deg) if local else "world3d"
         if mode not in MODES:
             raise ValueError(f"Unsupported selection {mode}")
         other = "world3d" if mode == "image3d" else "image3d"
@@ -126,11 +126,16 @@ class Landmarks:
     height: int
     handedness: str
 
-    def views(self):
+    def views(self, image_first_only=False):
         image = coordinates(self.image)
         if image is not None:
             image = image * (self.width, self.height, self.width)
-        return Views(measure(image), measure(coordinates(self.world)), self.handedness)
+        image_view = measure(image)
+        if image_first_only and image_view.valid:
+            world_view = View(None, None, "unused")
+        else:
+            world_view = measure(coordinates(self.world))
+        return Views(image_view, world_view, self.handedness)
 
 
 def from_result(result, width, height):

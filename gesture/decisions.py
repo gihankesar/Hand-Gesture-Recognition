@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .rules import UNKNOWN, classify
+from .rules import UNKNOWN, Thresholds, classify
 from .views import Views
 
 
@@ -18,16 +18,29 @@ def reject(reason, score=None, conflict=False):
     return Decision(UNKNOWN, reason, score, conflict)
 
 
-def decide(views: Views, model=None, policy="rules", mode="world3d"):
+def decide(
+    views: Views,
+    model=None,
+    policy="rules",
+    mode="world3d",
+    *,
+    limits=Thresholds(),
+    switch_deg=45,
+    trace=None,
+):
     """In agreement mode a weak vote, missing input or conflict vetoes speech."""
-    selected = views.select(mode)
+    selected = views.select(mode, switch_deg)
     if not selected:
         return reject("Invalid geometry")
-    rule = classify(getattr(views, selected).features)
+    rule = classify(getattr(views, selected).features, limits)
+    if trace is not None:
+        trace["rule"] = rule
     if policy == "rules" or model is None:
         source = "Rules" if policy == "rules" else "No model, rules"
         return Decision(rule, f"{source} · {selected}")
     learned = model.predict(views)
+    if trace is not None:
+        trace["model"] = learned
     if policy == "model":
         return learned
     if policy != "agreement":

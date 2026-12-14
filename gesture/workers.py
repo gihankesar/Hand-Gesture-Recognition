@@ -2,7 +2,10 @@
 
 from collections import deque
 from contextlib import closing
-from queue import Empty, SimpleQueue
+from queue import Empty, SimpleQueue, Queue, Full
+from time import perf_counter
+import sys
+from pathlib import Path
 from threading import Event, Lock, Thread
 
 from .camera import frames
@@ -23,6 +26,9 @@ class CameraWorker(Thread):
         self.epoch = 0
         self.last_epoch = None
         self.latest = None
+        self.dropped = 0
+        self.processed = 0
+        self.on_frame = None
 
     def pause(self, paused):
         with self.lock:
@@ -53,7 +59,18 @@ class CameraWorker(Thread):
                             self.engine.interrupt()
                             times.clear()
                             self.last_epoch = epoch
-                        update = self.engine.update(frame.hands, frame.time_ms)
+                    latch = self.engine.gate.latched
+                    update = self.engine.update(frame.hands, frame.time_ms)
+                    with self.lock:
+                        if self.stop_event.is_set() or epoch != self.epoch:
+                            self.engine.gate.latched = latch
+                            self.engine.interrupt()
+                            continue
+                        self.processed += 1
+                        if self.latest is not None:
+                            self.dropped += 1
+                        if self.on_frame is not None:
+                            self.on_frame(frame, update)
                         times.append(frame.time_ms)
                         fps = 1000 * (len(times) - 1) / max(1, times[-1] - times[0])
                         self.latest = frame, update, fps
@@ -64,48 +81,93 @@ class CameraWorker(Thread):
 
 
 class Voice(Thread):
-    """The backend starts a fresh OS speech process for each utterance."""
+    """FIFO of confirmed phrases. Edits explicitly cancel active and pending audio."""
 
     def __init__(self):
         super().__init__(daemon=True)
-        self.requests = SimpleQueue()
+        self.requests = Queue(8)
         self.errors = SimpleQueue()
+        self.cancel = Event()
+        self.closing = Event()
+        self.generation = 0
+        self.volume = 100
+        self.dispatch_ms = None
+        self.wait_ms = None
+        self.playback_ms = None
         self.start()
 
     def speak(self, phrase):
-        self.requests.put(phrase)
+        try:
+            self.requests.put_nowait((self.generation, perf_counter(), phrase))
+        except Full:
+            self.errors.put(
+                "Speech is falling behind. All messages remain in the transcript."
+            )
 
     def stop(self):
-        self.requests.put("")
+        self.generation += 1
+        while True:
+            try:
+                self.requests.get_nowait()
+            except Empty:
+                break
+        self.cancel.set()
 
     def close(self):
-        self.requests.put(None)
+        self.closing.set()
+        self.stop()
+
+    def _volume(self, backend, original):
+        if sys.platform == "win32" and "pyttsx3" in original[-1]:
+            # Each utterance uses a fresh SAPI engine, also in a frozen build.
+            backend.command = (
+                [sys.executable, "--sapi-child", str(self.volume)]
+                if getattr(sys, "frozen", False)
+                else [sys.executable, "-m", "gesture.sapi", str(self.volume)]
+            )
+        elif Path(original[0]).stem in ("espeak", "espeak-ng"):
+            backend.command = [*original, "-a", str(self.volume)]
 
     def run(self):
         backend = None
+        started = None
         try:
-            while True:
-                try:
-                    message = self.requests.get(timeout=0.1)
-                    # An edit, mute or close supersedes any queued utterance.
-                    while not self.requests.empty() and message is not None:
-                        message = self.requests.get_nowait()
-                except Empty:
-                    if backend and backend.process:
-                        backend.check()
-                        if backend.command is None:
-                            self.errors.put("Speech failed. Text remains active.")
-                            backend = None
-                    continue
-                if message is None:
-                    return
-                if not message:
+            while not self.closing.is_set():
+                if self.cancel.is_set():
                     if backend:
                         backend.stop()
+                    self.cancel.clear()
+                if backend and backend.process is not None:
+                    backend.check()
+                    if backend.process is not None:
+                        if perf_counter() - started > 60:
+                            backend.stop()
+                            self.errors.put("Speech timed out. Text remains available.")
+                        self.cancel.wait(0.025)
+                        continue
+                    self.playback_ms = (perf_counter() - started) * 1000
+                    if not backend.command:
+                        self.errors.put("Speech failed. Text remains available.")
+                        backend = None
+                try:
+                    generation, queued, phrase = self.requests.get(timeout=0.04)
+                except Empty:
                     continue
+                if self.closing.is_set():
+                    break
+                if generation != self.generation:
+                    continue
+                if self.cancel.is_set():
+                    self.cancel.clear()
                 if backend is None:
                     backend = Speech(True)
-                backend.speak(message)
+                    original = backend.command
+                if original:
+                    self._volume(backend, original)
+                started = perf_counter()
+                self.wait_ms = (started - queued) * 1000
+                backend.speak(phrase)
+                self.dispatch_ms = (perf_counter() - started) * 1000
                 if not backend.command:
                     self.errors.put("Speech unavailable. Text remains active.")
                     backend = None

@@ -1,6 +1,9 @@
 """Shared experimental CPU capture and inference, without a GUI dependency."""
 
 from dataclasses import dataclass
+from contextlib import contextmanager
+import os
+import tempfile
 from pathlib import Path
 from time import monotonic_ns, perf_counter_ns
 
@@ -16,9 +19,40 @@ class Frame:
     hands: list[Landmarks]
     time_ms: int
     detection_ms: float
+    camera_ms: float = 0
 
 
 def frames(index, *, video=False):
+    if video:
+        yield from _read(index, video)
+    else:
+        with camera_lease():
+            yield from _read(index, False)
+
+
+@contextmanager
+def camera_lease():
+    """Coordinate Communicator, Studio and collectors across local processes."""
+    path = Path(tempfile.gettempdir()) / "gesture-communicator.camera.lock"
+    with path.open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError(
+                "Camera in use. Stop the camera in the other workspace first."
+            ) from exc
+        yield
+
+
+def _read(index, video):
     import mediapipe as mp
 
     vision = mp.tasks.vision
@@ -45,12 +79,15 @@ def frames(index, *, video=False):
             if not 0 < fps <= 1000:
                 raise ValueError("Invalid recording frame rate")
         else:
+            camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
             camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
         previous = -1
         with vision.HandLandmarker.create_from_options(options) as detector:
             while True:
+                capture_start = perf_counter_ns()
                 ok, image = camera.read()
+                capture_ms = (perf_counter_ns() - capture_start) / 1e6
                 if not ok and video and count:
                     return
                 if not ok:
@@ -67,6 +104,8 @@ def frames(index, *, video=False):
                 )
                 ms = (perf_counter_ns() - start) / 1e6
                 height, width = rgb.shape[:2]
-                yield Frame(rgb, from_result(result, width, height), now, ms)
+                yield Frame(
+                    rgb, from_result(result, width, height), now, ms, capture_ms
+                )
     finally:
         camera.release()
