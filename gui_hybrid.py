@@ -1,267 +1,176 @@
-"""Experimental desktop communicator. All Tk work stays on the main thread."""
+"""Gesture Communicator is the everyday interface. --developer opens Studio."""
 
 import argparse
-from queue import Empty
 import sys
-import time
 import tkinter as tk
-from tkinter import font, ttk
+from tkinter import filedialog, font, ttk
 
-from PIL import Image, ImageTk, ImageOps
-
+from desktop.window import DARK, LIGHT, Window
 from gesture.config import add_options, configure
-from gesture.engine import Output
 from gesture.interface import load_phrases
-from gesture.workers import CameraWorker, Voice
-
-BG = "#eef3f5"
-INK = "#122f3b"
-MUTED = "#4b6673"
-TEAL = "#006d62"
-MINT = "#90f2d0"
-LIGHT = "#dcebe9"
-STAGE = "#152f3c"
-WHITE = "#ffffff"
-ALERT = "#a4381f"
+from gesture.preferences import Preferences, private_dir, atomic_text
+from gesture.vocabulary import ACTIVE, SHORTCUTS, validate_mapping
 
 
-class App(tk.Tk):
-    def __init__(self, engine, description, phrases, camera=0, developer=False):
-        super().__init__()
-        self.title("Gesture Communicator · Experimental")
-        self.configure(bg=BG)
+class App(Window):
+    def __init__(
+        self,
+        engine,
+        description,
+        phrases,
+        camera=0,
+        developer=False,
+        *,
+        dark=False,
+        volume=90,
+        settings=None,
+    ):
+        super().__init__(engine, description, phrases, camera, dark)
+        self.title("Gesture Communicator")
         self.minsize(820, 600)
         self.geometry(
             f"{min(1080, self.winfo_screenwidth() - 40)}x{min(760, self.winfo_screenheight() - 90)}"
         )
-        self.family = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
-        if self.family not in font.families(self):
-            self.family = "Helvetica"
-        self.engine = engine
-        self.description = description
-        self.output = Output(phrases, Voice())
-        self.worker = None
-        self.photo = None
-        self.closing = False
-        self.error = ""
-        self.voice = tk.BooleanVar(value=False)
-        self.diagnostics = tk.BooleanVar(value=developer)
+        self.settings = settings
+        self.output.speech.volume = volume
+        self.practice = False
+        self.target = tk.StringVar(value=next(iter(ACTIVE)))
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
+        self.bind("<Control-z>", lambda e: self.edit(self.output.undo))
+        self.bind("<Control-s>", lambda e: self.export())
+        self.bind("<F1>", lambda e: self.toggle_practice())
+        self.build()
+        # The old App constructor is still used by embedding and smoke tests.
+        self.diagnostics = tk.BooleanVar(value=developer)
 
-        header = tk.Frame(self, bg=BG)
-        header.grid(row=0, column=0, sticky="ew", padx=22, pady=(15, 12))
-        mark = tk.Canvas(header, width=42, height=42, bg=BG, highlightthickness=0)
+    def build(self):
+        c = self.colors
+        self.configure(bg=c["bg"])
+        header = tk.Frame(self, bg=c["bg"])
+        header.grid(row=0, column=0, sticky="ew", padx=22, pady=(14, 12))
+        mark = tk.Canvas(header, width=42, height=42, bg=c["bg"], highlightthickness=0)
         mark.pack(side="left", padx=(0, 10))
-        mark.create_oval(1, 1, 41, 41, fill=TEAL, outline="")
-        mark.create_polygon(9, 36, 12, 25, 21, 31, fill=TEAL, outline="")
+        mark.create_oval(1, 1, 41, 41, fill=c["accent"], outline="")
+        mark.create_polygon(9, 36, 12, 25, 21, 31, fill=c["accent"], outline="")
         for x, h in [(12, 4), (18, 9), (24, 6), (30, 3)]:
             mark.create_line(
-                x, 21 - h, x, 21 + h, width=3, capstyle="round", fill=WHITE
+                x, 21 - h, x, 21 + h, width=3, capstyle="round", fill="white"
             )
         self.label(header, "Gesture Communicator", 20, bold=True).pack(side="left")
-        for name, var, command in [
-            ("Diagnostics", self.diagnostics, self.toggle_debug),
-            ("Speak messages", self.voice, self.toggle_voice),
-        ]:
-            tk.Checkbutton(
-                header,
-                text=name,
-                variable=var,
-                command=command,
-                font=self.face(14),
-                fg=INK,
-                bg=BG,
-                activebackground=LIGHT,
-                selectcolor=WHITE,
-                highlightcolor=TEAL,
-                cursor="hand2",
-            ).pack(side="right", padx=5)
-
-        subtitle = tk.Frame(self, bg=TEAL, height=118)
+        self.button(header, "Settings", self.options, compact=True).pack(side="right")
+        self.practice_button = self.button(
+            header,
+            "Conversation" if self.practice else "Practice",
+            self.toggle_practice,
+            compact=True,
+        )
+        self.practice_button.pack(side="right", padx=8)
+        self.speak_button = self.check(
+            header,
+            "Speak messages",
+            self.voice,
+            lambda: self.output.set_voice(self.voice.get()),
+        )
+        self.speak_button.pack(side="right", padx=5)
+        subtitle = tk.Frame(self, bg=c["accent"], height=118)
         subtitle.grid(row=1, column=0, sticky="ew", padx=22, pady=(0, 14))
         subtitle.pack_propagate(False)
-        self.label(subtitle, "LATEST MESSAGE", 12, MINT, True).pack(
+        self.label(subtitle, "LATEST MESSAGE", 13, "highlight", True).pack(
             anchor="w", padx=20, pady=(10, 0)
         )
-        self.caption = self.label(subtitle, "", 36, WHITE, True)
+        self.caption = self.label(subtitle, "", 36, "white", True)
         self.caption.pack(fill="both", expand=True, padx=19, pady=(0, 7))
         self.caption.bind("<Configure>", lambda e: self.size_caption())
-
-        body = tk.Frame(self, bg=BG)
+        body = tk.Frame(self, bg=c["bg"])
         body.grid(row=2, column=0, sticky="nsew", padx=22)
-        body.grid_columnconfigure(0, weight=3, uniform="panes")
-        body.grid_columnconfigure(1, weight=2, uniform="panes")
+        for i, weight in enumerate((3, 2)):
+            body.grid_columnconfigure(i, weight=weight, uniform="panes")
         body.grid_rowconfigure(0, weight=1)
-        left = tk.Frame(body, bg=WHITE)
+        left = tk.Frame(body, bg=c["card"])
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        left.grid_propagate(False)
-        left.grid_columnconfigure(0, weight=1)
-        left.grid_rowconfigure(0, weight=1)
-        self.preview = tk.Canvas(left, bg=STAGE, highlightthickness=0)
-        self.preview.grid(row=0, column=0, sticky="nsew")
-        self.preview.bind(
-            "<Configure>", lambda e: self.placeholder() if self.photo is None else None
-        )
-        self.pose = self.label(left, "Ready", 23, INK, True)
-        self.pose.grid(row=1, column=0, sticky="ew", padx=16, pady=(10, 0))
-        self.status = self.label(
-            left, "Hold one pose, then lower your hand.", 14, MUTED
-        )
-        self.status.grid(row=2, column=0, sticky="ew", padx=16, pady=(3, 9))
-        self.status.bind(
-            "<Configure>",
-            lambda e: self.status.configure(wraplength=max(1, e.width - 5)),
-        )
-        bar = tk.Frame(left, bg=LIGHT, height=6)
-        bar.grid(row=3, column=0, sticky="ew")
-        self.progress = tk.Frame(bar, bg=TEAL)
-        self.progress.place(relheight=1, relwidth=0)
-
-        right = tk.Frame(body, bg=WHITE)
-        right.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-        right.grid_propagate(False)
-        right.grid_columnconfigure(0, weight=1)
-        right.grid_rowconfigure(1, weight=1)
-        self.history_title = self.label(right, "Transcript", 20, INK, True)
+        self.stage(left)
+        self.right = tk.Frame(body, bg=c["card"])
+        self.right.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
+        self.right.grid_propagate(False)
+        self.right.grid_columnconfigure(0, weight=1)
+        self.right.grid_rowconfigure(1, weight=1)
+        self.history_title = self.label(self.right, "Conversation", 20, bold=True)
         self.history_title.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 6))
-        box = tk.Frame(right, bg=WHITE)
+        box = tk.Frame(self.right, bg=c["card"])
         box.grid(row=1, column=0, sticky="nsew", padx=(16, 8))
         scroll = ttk.Scrollbar(box)
         self.history = tk.Text(
             box,
             wrap="word",
             font=self.face(18),
-            foreground=INK,
-            background=WHITE,
+            foreground=c["ink"],
+            background=c["card"],
             relief="flat",
             borderwidth=0,
             highlightthickness=0,
-            spacing3=9,
+            spacing3=10,
             pady=6,
             yscrollcommand=scroll.set,
             takefocus=True,
+            tabs=("106", "left"),
         )
         scroll.configure(command=self.history.yview)
         scroll.pack(side="right", fill="y")
         self.history.pack(side="left", fill="both", expand=True)
         self.history.tag_configure(
-            "hint", font=self.face(14), foreground=MUTED, spacing3=6
+            "hint", font=self.face(15), foreground=c["muted"], spacing3=8
         )
-        self.history.tag_configure("latest", foreground=TEAL, font=self.face(18, True))
-        edits = tk.Frame(right, bg=WHITE)
-        edits.grid(row=2, column=0, sticky="ew", padx=14, pady=12)
+        self.history.tag_configure(
+            "latest", foreground=c["accent_ink"], font=self.face(18, True)
+        )
+        self.edits = tk.Frame(self.right, bg=c["card"])
+        self.edits.grid(row=2, column=0, sticky="ew", padx=10, pady=10)
         self.undo_button = self.button(
-            edits, "Undo", lambda: self.edit(self.output.undo)
+            self.edits, "Undo", lambda: self.edit(self.output.undo), compact=True
         )
         self.clear_button = self.button(
-            edits, "Clear", lambda: self.edit(self.output.clear)
+            self.edits, "Clear", lambda: self.edit(self.output.clear), compact=True
         )
-        for button in (self.undo_button, self.clear_button):
-            button.pack(side="left", padx=3, expand=True, fill="x")
-
-        self.debug = self.label(self, "", 13, MUTED)
-        self.debug.grid(row=3, column=0, sticky="ew", padx=22, pady=(8, 0))
-        self.toggle_debug()
-        controls = tk.Frame(self, bg=BG)
-        controls.grid(row=4, column=0, sticky="ew", padx=22, pady=(14, 6))
-        self.start_button = self.button(
-            controls, "Start camera", self.start, primary=True
+        self.export_button = self.button(
+            self.edits, "Save text", self.export, compact=True
         )
-        self.pause_button = self.button(controls, "Pause", self.pause)
-        self.stop_button = self.button(controls, "Stop", self.stop)
-        for b in (self.start_button, self.pause_button, self.stop_button):
-            b.pack(side="left", padx=(0, 9))
-        self.camera = ttk.Combobox(
-            controls,
-            values=list(range(10)),
-            width=3,
+        for button in (self.undo_button, self.clear_button, self.export_button):
+            button.pack(side="left", padx=2, expand=True, fill="x")
+        self.lesson = tk.Frame(self.right, bg=c["card"])
+        self.choices = ttk.Combobox(
+            self.lesson,
+            values=list(ACTIVE),
+            textvariable=self.target,
             state="readonly",
-            font=self.face(16),
+            font=self.face(15),
+            width=12,
         )
-        self.camera.set(camera)
-        self.camera.pack(side="right", ipady=4)
-        self.label(controls, "Camera", 15, MUTED).pack(side="right", padx=9)
-        self.notice = self.label(self, "", 13, MUTED)
+        self.choices.pack(side="left", expand=True, fill="x", padx=(0, 8))
+        self.choices.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        self.button(self.lesson, "Next", self.next_pose, True, True).pack(side="right")
+        controls = tk.Frame(self, bg=c["bg"])
+        controls.grid(row=4, column=0, sticky="ew", padx=22, pady=(14, 6))
+        self.controls(controls)
+        self.notice = self.label(
+            self,
+            "Ctrl + Enter to start or pause    ·    Esc to stop    ·    F1 to practice",
+            14,
+            "muted",
+        )
         self.notice.grid(row=5, column=0, sticky="ew", padx=22, pady=(2, 10))
-        self.buttons(False)
+        self.debug = self.label(self, "")
+        self.buttons(self.worker is not None)
+        if self.worker and self.worker.paused:
+            self.pause_button.configure(text="Resume")
         self.refresh()
-        self.protocol("WM_DELETE_WINDOW", self.close)
-        self.bind("<Escape>", lambda e: self.stop())
-        self.bind("<Control-z>", lambda e: self.edit(self.output.undo))
-        self.after(20, self.tick)
-
-    def face(self, size, bold=False):
-        # Tk negative sizes are pixels, independent of OS point-to-pixel scaling.
-        return (self.family, -size, "bold" if bold else "normal")
-
-    def label(self, parent, text, size, color=INK, bold=False):
-        return tk.Label(
-            parent,
-            text=text,
-            font=self.face(size, bold),
-            anchor="w",
-            justify="left",
-            bg=parent["bg"],
-            fg=color,
-            padx=0,
-            pady=0,
-        )
-
-    def button(self, parent, text, command, primary=False):
-        return tk.Button(
-            parent,
-            text=text,
-            command=command,
-            font=self.face(15, True),
-            cursor="hand2",
-            fg=WHITE if primary else INK,
-            bg=TEAL if primary else "#dae6eb",
-            activebackground=INK,
-            activeforeground=WHITE,
-            disabledforeground="#617884",
-            relief="flat",
-            borderwidth=0,
-            padx=18,
-            pady=10,
-            highlightbackground=parent["bg"],
-            highlightcolor=TEAL,
-            highlightthickness=2,
-        )
-
-    def placeholder(self):
-        self.preview.delete("all")
-        x, y = self.preview.winfo_width() / 2, self.preview.winfo_height() / 2
-        self.preview.create_rectangle(
-            x - 29, y - 37, x + 13, y - 6, width=2, outline=MINT
-        )
-        self.preview.create_polygon(
-            x + 13,
-            y - 27,
-            x + 30,
-            y - 35,
-            x + 30,
-            y - 8,
-            x + 13,
-            y - 16,
-            outline=MINT,
-            fill="",
-            width=2,
-        )
-        text = "Camera off"
-        if self.worker:
-            text = "Paused" if self.worker.paused else "Opening camera…"
-        self.preview.create_text(
-            x, y + 21, text=text, fill=WHITE, font=self.face(19, True)
-        )
 
     def size_caption(self):
         width = max(100, self.caption.winfo_width() - 6)
-        text = self.caption["text"]
-        for size in (36, 30, 24, 20, 17, 14):
+        for size in (38, 32, 26, 22, 18, 16, 14):
             f = font.Font(self, font=self.face(size, True))
-            if f.measure(text) <= width or (
-                f.measure(text) < width * 1.8
+            if f.measure(self.caption["text"]) <= width or (
+                f.measure(self.caption["text"]) < width * 1.8
                 and f.metrics("linespace") * 2 <= self.caption.winfo_height()
             ):
                 break
@@ -270,198 +179,224 @@ class App(tk.Tk):
     def refresh(self):
         transcript = self.output.transcript
         messages = transcript.messages
-        self.caption.configure(
-            text=messages[-1] if messages else "Your message will appear here"
-        )
-        self.size_caption()
-        self.history_title.configure(text=f"Transcript   ·   {len(messages)}")
         self.history.configure(state="normal")
         self.history.delete("1.0", "end")
-        if messages:
-            for i, message in enumerate(messages):
-                self.history.insert(
-                    "end", message + "\n", "latest" if i == len(messages) - 1 else ""
-                )
-            self.history.see("end")
+        self.speak_button.configure(state="disabled" if self.practice else "normal")
+        if self.practice:
+            self.edits.grid_remove()
+            self.lesson.grid(row=2, column=0, sticky="ew", padx=12, pady=10)
+            label = self.target.get()
+            self.history_title.configure(text="Practice")
+            self.caption.configure(text="Try " + label)
+            self.history.insert("end", ACTIVE[label].description + "\n")
+            self.history.insert("end", "This gesture says\n", "hint")
+            self.history.insert("end", transcript.phrases[label] + "\n", "latest")
+            self.history.insert(
+                "end", "Practice stays out of your conversation. Speech is off.", "hint"
+            )
         else:
-            self.history.insert("end", "Custom pose shortcuts\n", "hint")
-            for label, phrase in transcript.phrases.items():
-                self.history.insert("end", label + "   ", "hint")
-                self.history.insert("end", phrase + "\n")
-            self.history.yview_moveto(0)
+            self.lesson.grid_remove()
+            self.edits.grid()
+            self.caption.configure(
+                text=messages[-1] if messages else "Your message will appear here"
+            )
+            self.history_title.configure(text=f"Conversation   ·   {len(messages)}")
+            if messages:
+                for i, message in enumerate(messages):
+                    self.history.insert(
+                        "end",
+                        message + "\n",
+                        "latest" if i == len(messages) - 1 else "",
+                    )
+                self.history.see("end")
+            else:
+                self.history.insert("end", "Your gestures\n", "hint")
+                for label, phrase in transcript.phrases.items():
+                    self.history.insert("end", label + "\t", "hint")
+                    self.history.insert("end", phrase + "\n")
+        self.size_caption()
         self.history.configure(state="disabled")
-        for button in (self.undo_button, self.clear_button):
-            button.configure(state="normal" if messages else "disabled")
+        for b in (self.undo_button, self.clear_button, self.export_button):
+            b.configure(state="normal" if messages else "disabled")
 
-    def edit(self, action):
-        action()
+    def next_pose(self):
+        names = list(ACTIVE)
+        self.target.set(names[(names.index(self.target.get()) + 1) % len(names)])
         self.refresh()
 
-    def toggle_voice(self):
-        self.output.set_voice(self.voice.get())
-        self.notice.configure(
-            text=self.description + "  ·  " + self.engine.mode, fg=MUTED
+    def toggle_practice(self):
+        if self.worker and not self.worker.paused:
+            self.worker.pause(True)
+            self.worker.pause(False)
+        self.output.speech.stop()
+        self.practice = not self.practice
+        self.practice_button.configure(
+            text="Conversation" if self.practice else "Practice"
         )
+        self.refresh()
 
-    def toggle_debug(self):
-        if self.diagnostics.get():
-            self.debug.grid()
-            self.debug.configure(text="Waiting for camera diagnostics")
+    def receive(self, label):
+        if self.practice:
+            self.caption.configure(
+                text="Well done!"
+                if label == self.target.get()
+                else "Try " + self.target.get() + " again"
+            )
+            self.size_caption()
         else:
-            self.debug.grid_remove()
-
-    def buttons(self, running):
-        self.start_button.configure(
-            state="disabled" if running or self.closing else "normal",
-            bg=LIGHT if running else TEAL,
-        )
-        self.camera.configure(state="disabled" if running else "readonly")
-        for button in (self.pause_button, self.stop_button):
-            button.configure(state="normal" if running else "disabled")
-        self.notice.configure(
-            text=self.description + "  ·  " + self.engine.mode, fg=MUTED
-        )
-
-    def start(self):
-        if self.worker:
-            return
-        self.error = ""
-        self.engine.interrupt()
-        self.worker = CameraWorker(int(self.camera.get()), self.engine)
-        self.buttons(True)
-        self.placeholder()
-        self.pose.configure(text="Starting…", fg=INK)
-        self.status.configure(text="Keep your hand in view.")
-        self.worker.start()
-
-    def pause(self):
-        if not self.worker:
-            return
-        paused = not self.worker.paused
-        self.worker.pause(paused)
-        self.output.speech.stop()
-        self.pause_button.configure(text="Resume" if paused else "Pause")
-        self.pose.configure(text="Paused" if paused else "Resuming…", fg=INK)
-        self.status.configure(
-            text="Recognition suspended" if paused else "Hold one pose."
-        )
-        self.progress.place_configure(relwidth=0)
-        self.photo = None
-        self.placeholder()
-
-    def stop(self):
-        self.output.speech.stop()
-        if self.worker:
-            self.worker.stop_event.set()
-            self.status.configure(text="Stopping camera…")
-            self.pause_button.configure(state="disabled")
-            self.stop_button.configure(state="disabled")
-
-    def finish(self):
-        self.worker = None
-        self.photo = None
-        self.buttons(False)
-        self.pause_button.configure(text="Pause")
-        self.placeholder()
-        self.pose.configure(
-            text="Camera unavailable" if self.error else "Ready",
-            fg=ALERT if self.error else INK,
-        )
-        self.status.configure(text=self.error or "Hold one pose, then lower your hand.")
-        self.progress.place_configure(relwidth=0)
-        self.toggle_debug()
+            super().receive(label)
+            self.refresh()
 
     def render(self, frame, update, fps):
-        canvas = self.preview
-        w, h = max(1, canvas.winfo_width()), max(1, canvas.winfo_height())
-        image = ImageOps.contain(
-            Image.fromarray(frame.rgb),
-            (max(w, 4), max(h, 4)),
-            Image.Resampling.BILINEAR,
-        )
-        if (
-            self.photo is None
-            or (self.photo.width(), self.photo.height()) != image.size
-        ):
-            self.photo = ImageTk.PhotoImage(image, master=self)
-            canvas.delete("all")
-            canvas.create_image(w / 2, h / 2, image=self.photo, tags="frame")
-        else:
-            self.photo.paste(image)
-            canvas.coords("frame", w / 2, h / 2)
-        d = update.decision
-        self.pose.configure(text=d.label, fg=ALERT if d.label == "Unknown" else INK)
-        self.status.configure(text=update.status)
-        self.progress.place_configure(relwidth=update.progress)
+        super().render(frame, update, fps)
         if self.diagnostics.get():
-            score = "—" if d.score is None else f"{d.score:.3f}"
-            self.debug.configure(
-                text=f"{fps:.1f} FPS   ·   {update.geometry}   ·   detector {frame.detection_ms:.1f} ms"
-                f"   ·   engine {update.elapsed_ms:.2f} ms   ·   score {score}\n{d.reason}"
-            )
+            self.debug.configure(text=f"{fps:.1f} FPS")
 
-    def tick(self):
-        worker = self.worker
-        try:
-            error = self.output.speech.errors.get_nowait()
-        except Empty:
-            pass
-        else:
-            self.voice.set(False)
-            self.output.set_voice(False)
-            self.notice.configure(text=error, fg=ALERT)
-        if worker:
-            while True:
-                try:
-                    kind, epoch, value = worker.events.get_nowait()
-                except Empty:
-                    break
-                if worker.stop_event.is_set():
-                    continue
-                if kind == "error":
-                    self.error = value
-                    self.stop()
-                elif worker.epoch == epoch and not worker.paused:
-                    self.output.confirm(value)
-                    self.refresh()
-            if worker.stop_event.is_set():
-                if not worker.is_alive():
-                    self.finish()
-            elif not worker.paused and (latest := worker.take()) is not None:
-                self.render(*latest)
-        if self.closing and (
-            (not self.worker and not self.output.speech.is_alive())
-            or time.monotonic() > self.deadline
-        ):
-            self.destroy()
+    def edit(self, action):
+        if not self.practice:
+            action()
+            self.refresh()
+
+    def export(self):
+        if self.practice or not self.output.transcript.messages:
             return
-        self.after(20, self.tick)
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save conversation privately",
+            defaultextension=".txt",
+            filetypes=[("Text", "*.txt")],
+        )
+        if path:
+            try:
+                atomic_text(path, "\n".join(self.output.transcript.messages) + "\n")
+                self.notice.configure(text="Conversation saved.")
+            except OSError:
+                self.notice.configure(text="Cannot save there. Choose another folder.")
+
+    def options(self):
+        if self.worker and not self.worker.paused:
+            self.pause()
+        c = self.colors
+        box = tk.Toplevel(self, bg=c["card"])
+        box.title("Settings")
+        box.transient(self)
+        box.grab_set()
+        box.grid_columnconfigure(1, weight=1)
+        dark = tk.BooleanVar(box, self.colors is DARK)
+        self.check(box, "Dark theme", dark).grid(
+            row=0, column=0, sticky="w", padx=16, pady=12
+        )
+        volume = tk.IntVar(box, self.output.speech.volume)
+        tk.Scale(
+            box,
+            label="Voice volume",
+            from_=0,
+            to=100,
+            variable=volume,
+            orient="horizontal",
+            bg=c["card"],
+            fg=c["ink"],
+            highlightthickness=0,
+            length=260,
+        ).grid(row=0, column=1, padx=16, sticky="ew")
+        fields = {}
+        self.label(box, "Choose a shortcut or type your own phrase.", 15, "muted").grid(
+            row=1, column=0, columnspan=2, padx=16, pady=8, sticky="w"
+        )
+        for i, (name, value) in enumerate(self.output.transcript.phrases.items(), 2):
+            self.label(box, name).grid(row=i, column=0, sticky="w", padx=16)
+            field = ttk.Combobox(box, values=SHORTCUTS, width=32, font=self.face(16))
+            field.set(value)
+            field.grid(row=i, column=1, padx=16, pady=6, sticky="ew")
+            fields[name] = field
+        row = len(fields) + 2
+        warning = self.label(box, "", 14, "alert")
+        warning.grid(row=row, column=0, columnspan=2, padx=10, pady=4)
+
+        def apply():
+            try:
+                phrases = validate_mapping({k: v.get() for k, v in fields.items()})
+            except ValueError as error:
+                warning.configure(text=str(error))
+                return
+            self.output.transcript.phrases = phrases
+            self.output.speech.volume = volume.get()
+            self.colors = DARK if dark.get() else LIGHT
+            box.destroy()
+            self.photo = None
+            for widget in self.winfo_children():
+                widget.destroy()
+            self.build()
+            if self.worker:
+                self.pose.configure(text="Paused")
+                self.status.configure(text="Choose Resume to continue.")
+            self.persist()
+
+        self.button(box, "Cancel", box.destroy).grid(row=row + 1, column=0, pady=12)
+        self.button(box, "Save settings", apply, True).grid(
+            row=row + 1, column=1, pady=12, padx=16, sticky="e"
+        )
+        box.bind("<Escape>", lambda e: box.destroy())
+
+    def persist(self):
+        if self.settings:
+            try:
+                Preferences(
+                    self.camera_id.get(),
+                    self.colors is DARK,
+                    self.output.speech.volume,
+                    self.output.transcript.phrases,
+                ).save(self.settings)
+            except OSError:
+                self.notice.configure(
+                    text="Settings could not be saved. Check folder permissions."
+                )
 
     def close(self):
-        self.closing = True
-        self.deadline = time.monotonic() + 2
-        self.stop()
-        self.output.speech.close()
-        self.start_button.configure(state="disabled")
+        self.persist()
+        super().close()
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--camera", type=int, choices=range(10), default=0)
+    parser.add_argument("--camera", type=int, choices=range(10))
     parser.add_argument("--developer", action="store_true")
     add_options(parser)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    settings = private_dir() / "preferences.json"
+    prefs, warning = Preferences.read(settings)
+    camera = prefs.camera if args.camera is None else args.camera
     try:
+        phrases = load_phrases(args.phrases) if args.phrases else prefs.phrases
         engine, description = configure(args)
-        app = App(
-            engine, description, load_phrases(args.phrases), args.camera, args.developer
-        )
+        if args.developer:
+            from desktop.studio import Studio
+
+            app = Studio(engine, description, phrases, camera)
+        else:
+            app = App(
+                engine,
+                description,
+                phrases,
+                camera,
+                dark=prefs.dark,
+                volume=prefs.volume,
+                settings=None if warning or args.phrases else settings,
+            )
+        if warning or description.startswith("Fallback"):
+            app.notice.configure(
+                text=warning
+                or "Using basic gestures. The optional recognition file could not be loaded."
+            )
     except Exception as error:
-        parser.error(
-            f"{error}. Check the display, phrase file and model, or try --rules-only"
-        )
+        parser.error(f"{error}. Check the display and phrase file, or try --rules-only")
     app.mainloop()
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--sapi-child"]:
+        from gesture.sapi import speak
+
+        speak(sys.argv[2])
+    else:
+        main()

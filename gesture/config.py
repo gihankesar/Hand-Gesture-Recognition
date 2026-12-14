@@ -32,16 +32,26 @@ def configure(args):
     model = adaptive = None
     description = "Rules only"
     if args.model:
-        from .learning import load_model
+        try:
+            from .learning import load_model
 
-        model = load_model(args.model)
-        description = f"Agreement · {model.settings.algorithm} · {model.settings.mode}"
+            model = load_model(args.model)
+            description = (
+                f"Agreement · {model.settings.algorithm} · {model.settings.mode}"
+            )
+        except Exception as error:
+            if not hasattr(args, "developer"):
+                raise ValueError(f"Cannot load model: {error}") from error
+            description = "Fallback · requested model unavailable"
     elif not args.rules_only:
         if TRAINING.is_file():
-            adaptive = AdaptiveClassifier(TRAINING, margin=0.2)
-            description = "Rules + palm check"
+            try:
+                adaptive = AdaptiveClassifier(TRAINING, margin=0.2)
+                description = "Rules + palm check"
+            except (OSError, KeyError, ValueError, TypeError):
+                description = "Fallback · palm data invalid"
         else:
-            description = "Rules only · palm data missing"
+            description = "Fallback · palm data missing"
     return Engine(
         model, args.geometry, args.hold_ms, args.release_ms, adaptive
     ), description
