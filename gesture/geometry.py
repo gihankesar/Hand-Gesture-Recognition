@@ -5,6 +5,16 @@ import math
 
 import numpy as np
 
+@dataclass(frozen=True)
+class Articulation:
+    """Individual digit articulation measurements."""
+
+    finger_base: tuple[float, ...]
+    pip: tuple[float, ...]
+    dip: tuple[float, ...]
+    thumb_mcp: float
+    thumb_ip: float
+
 
 @dataclass(frozen=True)
 class Features:
@@ -19,8 +29,7 @@ class Features:
     spread: float
     thumb_reference_angle: float = 0.0
     palm_orientation: float | None = None
-
-
+    articulation: Articulation | None = None
 def calculate_angle(a, b, c):
     """Interior angle ABC in degrees, or None for unusable segments."""
     try:
@@ -68,8 +77,19 @@ def extract(points):
         return None
     pip = tuple(calculate_angle(*p[i : i + 3]) for i in bases)
     dip = tuple(calculate_angle(*p[i + 1 : i + 4]) for i in bases)
-    base = calculate_angle(*p[[0, 5, 6]])
+
+    # Long-finger base-angle proxies: index, middle, ring, little.
+    finger_base = tuple(
+        calculate_angle(*p[[0, base, base + 1]])
+        for base in bases
+    )
+
+    # Thumb articulation.
+    thumb_mcp = calculate_angle(*p[[1, 2, 3]])
     ip = calculate_angle(*p[[2, 3, 4]])
+
+    # Existing measurements.
+    base = finger_base[0]
     direction = calculate_angle(*p[[4, 2, 9]])
     # Experimental thumb-to-palm reference angle
     A = p[4] - p[2]
@@ -98,7 +118,7 @@ def extract(points):
             palm_orientation = float(
                 np.degrees(np.arccos(np.clip(cos_theta, 0.0, 1.0)))
             )
-    if None in (*pip, *dip, base, ip, direction):
+    if None in (*finger_base, *pip, *dip, thumb_mcp, base, ip, direction):
         return None
     return Features(
         pip,
@@ -111,8 +131,14 @@ def extract(points):
         distance(8, 12),
         thumb_reference_angle,
         palm_orientation,
+        articulation=Articulation(
+            finger_base=finger_base,
+            pip=pip,
+            dip=dip,
+            thumb_mcp=thumb_mcp,
+            thumb_ip=ip,
+        ),
     )
-
 
 def image_points(landmarks, width, height, depth=False):
     """Scale normalized x/y and, optionally, model-relative z into image units."""

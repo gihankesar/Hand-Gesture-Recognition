@@ -55,6 +55,8 @@ class DataCollector:
             "spread",
             "thumb_reference_angle",
             "palm_orientation",
+            "finger_base",
+            "thumb_mcp",
         ]
 
         self.save()
@@ -167,7 +169,16 @@ class DataCollector:
             }
 
             if features is not None:
-                row.update(asdict(features))
+                feature_data = asdict(features)
+
+                # Articulation is stored separately as flattened CSV fields.
+                articulation = feature_data.pop("articulation", None)
+
+                row.update(feature_data)
+
+                if articulation is not None:
+                    row["finger_base"] = str(articulation["finger_base"])
+                    row["thumb_mcp"] = articulation["thumb_mcp"]
 
             self.rows.append(row)
 
