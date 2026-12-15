@@ -20,6 +20,11 @@ class Confirmation:
         self.latched = None
         self.status = "Ready"
 
+    def interrupt(self):
+        """Discard partial evidence without releasing a confirmed message."""
+        self.candidate = None
+        self.since = None
+
     def update(self, labels, now_ms):
         """Pass one label per detected hand. Empty list means confirmed absence."""
         if not math.isfinite(now_ms) or (self.last_time is not None and now_ms < self.last_time):

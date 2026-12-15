@@ -1,12 +1,28 @@
 # Hand-Gesture-Recognition
 
-Computer Vision-Based Hand Gesture Recognition System for Accessible Communication.
+**Gesture Communicator** turns five deliberate, one-handed poses into editable text and optional speech. Your partner can read or hear each message and answer you aloud. The app works offline and implements a small vocabulary of shortcuts. It does not translate sign language or transcribe replies.
 
-This desktop prototype maps five deliberate, static, one-handed poses to editable text and optional speech. Look at the preview to see the detected pose. Hold until the confirmation appears, then move your hand out of view before the next message. The phrases below are examples you can change. This vocabulary is a set of communication shortcuts.
+## Release candidate on `experimental/hybrid-intelligence`
 
-## Install and start
+Use [the Windows installation guide and test report](RELEASE_CANDIDATE_REPORT.md). From the repository root in an activated Python 3.12 environment, run
 
-Use the `ai-development` branch and run these commands from the repository root. The tested combination is CPython 3.12 on x86-64 Linux. The desktop preview needs a working OpenCV GUI backend, a display session and camera permission. The CPU runs inference with the included `hand_landmarker.task`.
+```sh
+python -m pip install -r requirements-experimental.txt
+python verify_install.py
+python gui_hybrid.py
+```
+
+**Everyday use** — Select a camera and choose **Start camera**. Hold one pose until the subtitle appears. Change directly to a different pose for your next message. Lower your hand for at least 350 ms to repeat the same one. Use **Practice** for guidance and **Settings** to choose phrases, theme and volume. Speech starts off. You can undo, clear or save a transcript locally. Ctrl+Enter starts or pauses, Esc stops, F1 switches practice, Ctrl+Z undoes and Ctrl+S saves text. Stop releases the camera. Pause keeps it reserved.
+
+**Development** — Run `python gui_hybrid.py --developer` for Gesture Studio. The Live, Performance, Calibration, Dataset and Models tabs use the same camera, geometry and confirmation pipeline. This local workspace requires no account. Close other camera apps first. Use anonymous codes and consent for [private collection](docs/COLLECTION.md). Keep sessions, exports and trained models out of source control.
+
+The default checks Open Palm with the shipped CSV. Use `--rules-only` to disable that check. Use `--geometry auto`, `--profile private/experiment.json` or `--phrases phrases.example.json` for explicit overrides. Only pass `--model` for a trusted model you created yourself. Joblib can run code. Start with the [architecture and migration guide](docs/RELEASE_ARCHITECTURE.md) and the [maths and learning guide](docs/HYBRID.md). The [first development report](DEVELOPMENT_REPORT.md) records the previous milestone.
+
+## Original applications and CLI
+
+`gui_v1_4.py` and `hand_detector.py` retain their existing behaviour. The remaining instructions describe the original CLI, including its requirement to lower the hand between messages.
+
+Run these commands from the repository root. The tested combination is CPython 3.12 on x86-64 Linux. The desktop preview needs a working OpenCV GUI backend, a display session and camera permission. The CPU runs inference with the included `hand_landmarker.task`.
 
 ```sh
 python3.12 -m venv .venv
@@ -63,7 +79,7 @@ python hand_detector.py --phrases phrases.json --speak
 
 Speech is off by default. With `--speak`, the app looks for `espeak-ng`, `espeak` or macOS `say` on PATH. A missing or failed speech engine leaves text active. Each new phrase can interrupt unfinished speech. Undo, clear and quit stop active speech.
 
-## Replay and test
+## Original CLI replay and test
 
 Use a constant-frame-rate video supported by OpenCV. Replay runs at decoder speed but uses the video's media time to confirm holds. The same detector, rules and confirmation code handle camera and video frames.
 
@@ -76,7 +92,7 @@ python -m unittest discover -s tests -v
 
 Each JSON line contains the frame index, timestamp in milliseconds, detected labels, confirmed event and phrase. An empty labels array represents No hand. An event is null on frames without a new confirmation. MediaPipe diagnostics go to standard error. The test suite uses temporary short videos and the bundled model. Automated verification requires neither a webcam nor an audio device.
 
-## Architecture
+## Original CLI architecture
 
 | Module | Responsibility |
 |---|---|

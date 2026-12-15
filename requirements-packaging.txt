@@ -1,0 +1,6 @@
+-r requirements-experimental.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pyttsx3==2.99; sys_platform == "win32"
+comtypes==1.5.0; sys_platform == "win32"
+pywin32==312; sys_platform == "win32"

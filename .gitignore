@@ -11,3 +11,15 @@ venv/
 
 # VS Code workspace settings
 .vscode/
+
+# Private experimental records, derived estimators and analysis products
+/private/
+*.jsonl
+*.joblib
+/geometry_analysis/
+.ruff_cache/
+
+# Local packaging outputs
+/build/
+/dist/
+/GestureCommunicator.spec
