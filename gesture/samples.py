@@ -3,10 +3,8 @@
 import ast
 import csv
 from dataclasses import dataclass
-
+from .geometry import Articulation, Features
 import numpy as np
-
-from .geometry import Features
 from .records import read_records
 from .rules import UNKNOWN
 from .views import MODES, View, Views
@@ -55,6 +53,23 @@ def legacy_features(row):
             raise ValueError("Expected four joint angles")
         return tuple(map(float, values))
 
+    articulation = None
+
+    has_finger_base = bool(row.get("finger_base"))
+    has_thumb_mcp = bool(row.get("thumb_mcp"))
+
+    if has_finger_base != has_thumb_mcp:
+        raise ValueError("Incomplete L1 articulation data")
+
+    if has_finger_base:
+        articulation = Articulation(
+            finger_base=joints("finger_base"),
+            pip=joints("pip"),
+            dip=joints("dip"),
+            thumb_mcp=float(row["thumb_mcp"]),
+            thumb_ip=float(row["thumb_ip"]),
+        )
+
     f = Features(
         joints("pip"),
         joints("dip"),
@@ -71,6 +86,43 @@ def legacy_features(row):
                 "palm_orientation",
             )
         ),
+        articulation=articulation,
+    )
+    def joints(name):
+        values = ast.literal_eval(row[name])
+        if not isinstance(values, (tuple, list)) or len(values) != 4:
+            raise ValueError("Expected four joint angles")
+        return tuple(map(float, values))
+
+        articulation = None
+
+    # Older CSV datasets do not contain these L1 measurements.
+    if row.get("finger_base") and row.get("thumb_mcp"):
+        articulation = Articulation(
+            finger_base=joints("finger_base"),
+            pip=joints("pip"),
+            dip=joints("dip"),
+            thumb_mcp=float(row["thumb_mcp"]),
+            thumb_ip=float(row["thumb_ip"]),
+        )
+
+    f = Features(
+        joints("pip"),
+        joints("dip"),
+        *(
+            float(row[name])
+            for name in (
+                "index_base",
+                "thumb_ip",
+                "thumb_direction",
+                "thumb_index_gap",
+                "thumb_palm_gap",
+                "spread",
+                "thumb_reference_angle",
+                "palm_orientation",
+            )
+        ),
+        articulation=articulation,
     )
     view = View(f, None, "legacy")
     if (
