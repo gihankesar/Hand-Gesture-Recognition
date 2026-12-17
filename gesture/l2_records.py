@@ -149,6 +149,29 @@ class L2Record:
         """Return a JSON-serializable representation."""
         return asdict(self)
 
+    @classmethod
+    def from_dict(cls, data: object) -> "L2Record":
+        """Rehydrate one JSON record without changing its sample or timestamp."""
+        if not isinstance(data, dict):
+            raise ValueError("An L2 record must be a JSON object.")
+
+        try:
+            return cls.create(
+                label=data["label"],
+                orientation=data["orientation"],
+                image_landmarks=data["image_landmarks"],
+                world_landmarks=data["world_landmarks"],
+                handedness=data["handedness"],
+                frame_width=data["frame_width"],
+                frame_height=data["frame_height"],
+                timestamp_utc=data["timestamp_utc"],
+                sample_id=data["sample_id"],
+            )
+        except KeyError as error:
+            raise ValueError(
+                f"L2 record is missing required field {error.args[0]!r}."
+            ) from error
+
 
 def append_record(path: str | Path, record: L2Record) -> None:
     """Append one record as a single JSON object line, creating parent folders."""
