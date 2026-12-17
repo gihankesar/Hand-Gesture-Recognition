@@ -1,4 +1,4 @@
-# Hand-Gesture-Recognition
+# Hand-Gesture-Recogn
 
 Computer Vision-Based Hand Gesture Recognition System for Accessible Communication.
 
