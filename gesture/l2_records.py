@@ -88,7 +88,7 @@ def _utc_timestamp(value: str | datetime | None) -> str:
 
 @dataclass(frozen=True)
 class L2Record:
-    """One labelled observation of an individual hand configuration."""
+    """One labelled observation; study identifiers must be pseudonymous."""
 
     sample_id: str
     label: str
@@ -99,6 +99,9 @@ class L2Record:
     frame_width: int
     frame_height: int
     timestamp_utc: str
+    participant_id: str | None = None
+    session_id: str | None = None
+    trial_id: str | None = None
 
     @classmethod
     def create(
@@ -113,6 +116,9 @@ class L2Record:
         frame_height: int,
         timestamp_utc: str | datetime | None = None,
         sample_id: str | None = None,
+        participant_id: str | None = None,
+        session_id: str | None = None,
+        trial_id: str | None = None,
     ) -> "L2Record":
         """Validate and create a record from MediaPipe landmarks or XYZ tuples."""
         if label not in LABELS:
@@ -132,6 +138,14 @@ class L2Record:
             raise ValueError("frame_height must be a positive integer.")
         if sample_id is not None and (not isinstance(sample_id, str) or not sample_id.strip()):
             raise ValueError("sample_id must be a non-empty string when supplied.")
+        identifiers = {
+            "participant_id": participant_id,
+            "session_id": session_id,
+            "trial_id": trial_id,
+        }
+        for field_name, value in identifiers.items():
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f"{field_name} must be a non-empty string when supplied.")
 
         return cls(
             sample_id=sample_id or str(uuid4()),
@@ -143,11 +157,40 @@ class L2Record:
             frame_width=frame_width,
             frame_height=frame_height,
             timestamp_utc=_utc_timestamp(timestamp_utc),
+            participant_id=participant_id,
+            session_id=session_id,
+            trial_id=trial_id,
         )
 
     def to_dict(self) -> dict:
         """Return a JSON-serializable representation."""
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: object) -> "L2Record":
+        """Rehydrate one JSON record without changing its sample or timestamp."""
+        if not isinstance(data, dict):
+            raise ValueError("An L2 record must be a JSON object.")
+
+        try:
+            return cls.create(
+                label=data["label"],
+                orientation=data["orientation"],
+                image_landmarks=data["image_landmarks"],
+                world_landmarks=data["world_landmarks"],
+                handedness=data["handedness"],
+                frame_width=data["frame_width"],
+                frame_height=data["frame_height"],
+                timestamp_utc=data["timestamp_utc"],
+                sample_id=data["sample_id"],
+                participant_id=data.get("participant_id"),
+                session_id=data.get("session_id"),
+                trial_id=data.get("trial_id"),
+            )
+        except KeyError as error:
+            raise ValueError(
+                f"L2 record is missing required field {error.args[0]!r}."
+            ) from error
 
 
 def append_record(path: str | Path, record: L2Record) -> None:
