@@ -47,6 +47,17 @@ def parser():
                      help="enable optional local speech")
     cli.add_argument("--collect", action="store_true",
                      help="enable guided dataset collection")
+    cli.add_argument("--collect-l2", action="store_true",
+                     help="run the separate guided L2 index-finger collection")
+    cli.add_argument("--l2-participant-id",
+                     help="pseudonymous participant ID for --collect-l2")
+    cli.add_argument("--l2-session-id",
+                     help="pseudonymous session ID for --collect-l2")
+    cli.add_argument("--l2-output", type=Path,
+                     default=Path("datasets/l2_records.jsonl"),
+                     help="JSONL destination for --collect-l2")
+    cli.add_argument("--l2-seed", type=int,
+                     help="optional seed to reproduce the randomized L2 trial order")
 
     cli.add_argument("--adaptive", type=Path, metavar="CSV",
                      help="enable experimental Image3D classifier using training CSV")
@@ -61,6 +72,9 @@ def run(args):
     import mediapipe as mp
 
     from gesture.interface import Speech, draw, load_phrases
+
+    if args.collect_l2:
+        return run_l2_collection(args, cv2, mp)
 
     limits = Thresholds(**{
         key: getattr(args, key)
@@ -360,6 +374,195 @@ def main(argv=None):
         return 1
 
     return 0
+
+
+def run_l2_collection(args, cv2, mp):
+    """Run the independent guided L2 camera workflow."""
+    from gesture.l2_collector import (
+        L2GuidedCollector,
+        PHYSICAL_HANDS,
+        physical_handedness,
+    )
+    from gesture.l2_instructions import draw_l2_instruction_panel
+
+    incompatible = (
+        args.headless
+        or args.video is not None
+        or args.trace
+        or args.collect
+        or args.benchmark
+        or args.adaptive is not None
+        or args.monitor
+    )
+    if incompatible:
+        raise ValueError(
+            "--collect-l2 requires a live camera preview and cannot be combined "
+            "with --headless, --video, --trace, --collect, --benchmark, "
+            "--adaptive, or --monitor"
+        )
+    if not args.l2_participant_id or not args.l2_session_id:
+        raise ValueError(
+            "--collect-l2 requires pseudonymous --l2-participant-id and "
+            "--l2-session-id values"
+        )
+    if not args.model.is_file():
+        raise ValueError(f"Missing MediaPipe task bundle: {args.model}")
+    if (
+        sys.platform.startswith("linux")
+        and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+    ):
+        raise RuntimeError(
+            "L2 collection needs a desktop display session and camera preview."
+        )
+
+    collector = L2GuidedCollector(
+        participant_id=args.l2_participant_id,
+        session_id=args.l2_session_id,
+        output_path=str(args.l2_output),
+        seed=args.l2_seed,
+    )
+
+    vision = mp.tasks.vision
+    options = vision.HandLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(args.model)),
+        running_mode=vision.RunningMode.VIDEO,
+        num_hands=2,
+    )
+    camera = cv2.VideoCapture(args.camera)
+    window_created = False
+    previous_ms = -1
+    frame_index = 0
+    hand_check_index = 0
+    feedback = None
+
+    try:
+        if not camera.isOpened():
+            raise RuntimeError(
+                f"Cannot open camera {args.camera!r}. Check camera access."
+            )
+
+        with vision.HandLandmarker.create_from_options(options) as detector:
+            while True:
+                success, frame = camera.read()
+                if not success:
+                    raise RuntimeError(f"Could not read camera frame {frame_index}.")
+
+                now = max(time.monotonic_ns() // 1_000_000, previous_ms + 1)
+                previous_ms = now
+                image = mp.Image(
+                    image_format=mp.ImageFormat.SRGB,
+                    data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                )
+                result = detector.detect_for_video(image, now)
+                height, width = frame.shape[:2]
+
+                if hand_check_index < len(PHYSICAL_HANDS):
+                    requested_hand = PHYSICAL_HANDS[hand_check_index]
+                    detected_hand = physical_handedness(result)
+                    shown_hand = detected_hand or "unavailable"
+                    active_label = None
+                    lines = [
+                        f"Hand check {hand_check_index + 1}/2: show PHYSICAL "
+                        f"{requested_hand}; mapped detection: {shown_hand}.",
+                        f"Press {requested_hand[0].lower()} only if both sides agree; Q quits.",
+                    ]
+                elif collector.complete:
+                    break
+                else:
+                    trial = collector.current_trial
+                    active_label = trial.label
+                    cues = {
+                        "Extended": (
+                            "Straight: extend the index comfortably; do not force it."
+                        ),
+                        "Partially Flexed": (
+                            "Hook: bend PIP and DIP; keep fingertip away from palm."
+                        ),
+                        "Curled": (
+                            "Curl: bend index toward palm; distinct from relaxed."
+                        ),
+                    }
+                    lines = [
+                        f"Trial {collector.index + 1}/{len(collector.trials)}: "
+                        f"{trial.label} | physical {trial.handedness} | "
+                        f"repeat {trial.repetition}/3",
+                        cues[trial.label],
+                        "Thumb and other fingers relaxed; palm faces camera.",
+                        "Hold steady; SPACE saves one observation. Q quits.",
+                    ]
+
+                if feedback:
+                    lines.append(feedback)
+                    feedback = None
+
+                preview = draw_l2_instruction_panel(
+                    frame,
+                    cv2,
+                    active_label,
+                    lines,
+                )
+                cv2.imshow("L2 Index Collection", preview)
+                window_created = True
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), 27):
+                    break
+
+                if hand_check_index < len(PHYSICAL_HANDS):
+                    requested_hand = PHYSICAL_HANDS[hand_check_index]
+                    if key == ord(requested_hand[0].lower()):
+                        detected_hand = physical_handedness(result)
+                        if detected_hand == requested_hand:
+                            hand_check_index += 1
+                            feedback = f"Confirmed physical {requested_hand}."
+                        else:
+                            feedback = (
+                                f"Not confirmed: detection maps to "
+                                f"{detected_hand or 'unavailable'}, not {requested_hand}."
+                            )
+                elif key == ord(" "):
+                    record, feedback = collector.capture(result, width, height)
+                    if record is not None:
+                        from gesture.l2_analysis import measure_l2_record_all_spaces
+
+                        paired = measure_l2_record_all_spaces(record)
+                        print(
+                            json.dumps(
+                                {
+                                    "sample_id": record.sample_id,
+                                    "trial_id": record.trial_id,
+                                    "measurements": [
+                                        asdict(measurement)
+                                        for measurement in paired
+                                    ],
+                                },
+                                separators=(",", ":"),
+                            ),
+                            flush=True,
+                        )
+                        feedback = "Saved; paired measurements printed."
+                    if collector.complete:
+                        print(
+                            f"L2 collection complete: {collector.progress} trials saved "
+                            f"to {args.l2_output}",
+                            flush=True,
+                        )
+                        break
+
+                frame_index += 1
+
+        if not collector.complete:
+            print(
+                f"L2 collection stopped: {collector.progress}/{len(collector.trials)} "
+                f"trials saved to {args.l2_output}",
+                flush=True,
+            )
+        return 0
+    except cv2.error as error:
+        raise RuntimeError(f"OpenCV L2 capture or display failed: {error}") from error
+    finally:
+        camera.release()
+        if window_created:
+            cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
