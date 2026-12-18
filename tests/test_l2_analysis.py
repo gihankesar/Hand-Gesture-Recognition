@@ -6,6 +6,7 @@ from gesture.l2_analysis import (
     L2_COORDINATE_SPACES,
     load_l2_records,
     measure_l2_record,
+    measure_l2_record_all_spaces,
     measure_l2_records,
 )
 from gesture.geometry import extract
@@ -65,7 +66,8 @@ def test_l2_measurement_targets_index_pip_and_dip(coordinate_space):
 
     measurement = measure_l2_record(record, coordinate_space)
 
-    assert measurement is not None
+    assert measurement.status == "ok"
+    assert measurement.reason is None
     assert measurement.coordinate_space == coordinate_space
     assert measurement.pip_degrees == pytest.approx(180.0)
     assert measurement.dip_degrees == pytest.approx(180.0)
@@ -219,7 +221,7 @@ def test_non_square_image_scaling_changes_angle_from_raw_normalized(
     assert measurement.pip_degrees != pytest.approx(raw_features.pip[0])
 
 
-def test_measure_l2_records_preserves_slot_for_unusable_geometry():
+def test_measure_l2_records_preserves_sample_and_status_for_unusable_geometry():
     usable = make_record("Extended", straight_index_landmarks())
     unusable = L2Record.create(
         label="Curled",
@@ -237,9 +239,40 @@ def test_measure_l2_records_preserves_slot_for_unusable_geometry():
     )
 
     assert len(measurements) == 3
-    assert measurements[0] is not None
-    assert measurements[1] is None
-    assert measurements[2] is not None
+    assert measurements[0].status == "ok"
+    assert measurements[1].sample_id == unusable.sample_id
+    assert measurements[1].coordinate_space == "world_3d"
+    assert measurements[1].status == "unusable_geometry"
+    assert measurements[1].reason
+    assert measurements[1].pip_degrees is None
+    assert measurements[1].dip_degrees is None
+    assert measurements[2].status == "ok"
+
+
+def test_paired_measurements_cover_each_space_and_keep_study_identifiers():
+    record = L2Record.create(
+        label="Extended",
+        orientation="Front",
+        image_landmarks=straight_index_landmarks(),
+        world_landmarks=straight_index_landmarks(),
+        handedness="Right",
+        frame_width=640,
+        frame_height=480,
+        participant_id="P-02",
+        session_id="S-01",
+        trial_id="T-04",
+    )
+
+    measurements = measure_l2_record_all_spaces(record)
+
+    assert tuple(item.coordinate_space for item in measurements) == L2_COORDINATE_SPACES
+    assert all(item.sample_id == record.sample_id for item in measurements)
+    assert all(item.status == "ok" for item in measurements)
+    assert all(
+        (item.participant_id, item.session_id, item.trial_id)
+        == ("P-02", "S-01", "T-04")
+        for item in measurements
+    )
 
 
 def test_rejects_unknown_coordinate_space():

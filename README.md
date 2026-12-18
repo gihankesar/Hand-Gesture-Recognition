@@ -49,6 +49,20 @@ With the preview window focused, use lowercase keys.
 
 The panel shows the latest phrase and message count. The terminal prints each confirmed phrase and the corrected transcript after edits. The transcript exists in memory for this session. Editing removes text from the transcript; already spoken words remain audible to the listener. OpenCV's preview font has limited character coverage. The terminal and speech backend receive the original phrase text.
 
+### Collect L2 index-finger trials
+
+L2 collection is a separate live-camera workflow; it does not change the existing `--collect` CSV collector or the communicator. Use short pseudonymous IDs only (letters, numbers, `.`, `_` or `-`; no names or contact information):
+
+```sh
+python hand_detector.py --collect-l2 --camera 0 --l2-participant-id P01 --l2-session-id S01 --l2-output datasets/l2_pilot.jsonl
+```
+
+The default schedule randomizes 18 prompted trials: three provisional states, both hands, and three repeats per state. It asks for physical Left then physical Right hand confirmation before starting. The preview shows the requested label, side and repetition. Keep the hand front-facing and camera distance fixed; when one requested hand is visible and both image and world sets contain 21 landmarks, hold the shape steady and press Space once for that trial. Invalid or wrong-side attempts are not saved and do not advance. Each successful save appends raw landmarks to JSONL and prints paired index PIP/DIP measurements for image 2D, image 3D and world 3D from that record. Press `q` or Esc to stop; already appended records remain in the JSONL file. `--l2-seed N` reproduces the schedule order.
+
+The preview shows three simple diagrams together and highlights the current target: **Extended** maps to Straight; **Partially Flexed** maps to Hook; **Curled** is a distinct bend toward the palm and is not the reference's Relaxed pose. The Curled drawing is a schematic reminder, not a fourth position from the supplied reference. Keep the index naturally straight for Extended; bend PIP/DIP into a hook and keep the fingertip off the palm for Partially Flexed; bend PIP/DIP toward the palm without forcing contact for Curled. Keep the thumb and other fingers relaxed and the palm front-facing. These are sample instructions, not angle-derived classes or ground truth. The three coordinate-mode measurements are paired later from each saved observation; no accuracy claim follows from this 3-participant protocol shakeout.
+
+This app supplies the unflipped camera frame and currently uses the raw MediaPipe category name as physical Left/Right. It does not guess or swap the output. This convention is visible only through the two-side preflight: show your physical Left hand and confirm only if the preview also says Left; then repeat for physical Right. If the device or preview behaves differently, quit rather than collecting. Camera orientation/mirroring can vary by driver or preview. See the [MediaPipe Hands handedness note](https://mediapipe.readthedocs.io/en/latest/solutions/hands.html#output). Automated mocked-camera tests exercise both direct categories; real preview behavior, lighting, focus, and instruction interpretation still need local verification.
+
 ### Customize phrases and speech
 
 Create a UTF-8 JSON file containing just the mappings to override, for example:
@@ -86,6 +100,7 @@ Each JSON line contains the frame index, timestamp in milliseconds, detected lab
 | `gesture/session.py` | Convert each MediaPipe result into observations and manage the optional prompted trial. |
 | `gesture/communication.py` | Consume one timestamped list of labels per frame, confirm holds, detect release and edit the transcript. |
 | `gesture/interface.py` | Draw the preview and status panel, load phrase mappings and manage local speech. |
+| `gesture/l2_collector.py` | Build randomized L2 trials, verify physical handedness and save one validated raw observation per trial. |
 | `tests/` | Geometry, classification, confirmation, input errors and application-entry integration checks. |
 
 The original model, dot-product angle method, landmark skeleton, optional measurements and Python learning exercises are retained. The classifier now requires specific finger configurations. An unusable or unfamiliar pose returns Unknown. The former three-or-four-straight-fingers rule and hand-presence stopwatch have been replaced. PIP refers to the middle joint of each long finger, DIP to its distal joint, and MCP to the knuckle at its base.

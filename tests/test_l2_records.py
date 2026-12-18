@@ -171,6 +171,56 @@ def test_to_dict_is_json_serializable(record):
     assert len(data["world_landmarks"]) == 21
 
 
+def test_study_identifiers_round_trip_and_old_records_default_to_none(record):
+    identified_data = record.to_dict()
+    identified_data.update(
+        participant_id="P-03",
+        session_id="S-02",
+        trial_id="T-11",
+    )
+    identified = L2Record.from_dict(identified_data)
+    restored = L2Record.from_dict(identified.to_dict())
+    old_record = L2Record.from_dict(
+        {
+            key: value
+            for key, value in record.to_dict().items()
+            if key not in ("participant_id", "session_id", "trial_id")
+        }
+    )
+
+    assert (restored.participant_id, restored.session_id, restored.trial_id) == (
+        "P-03",
+        "S-02",
+        "T-11",
+    )
+    assert (old_record.participant_id, old_record.session_id, old_record.trial_id) == (
+        None,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("participant_id", ""),
+        ("session_id", "  "),
+        ("trial_id", 7),
+    ],
+)
+def test_rejects_invalid_study_identifiers(landmarks, field, value):
+    with pytest.raises(ValueError, match=field):
+        L2Record.create(
+            label="Extended",
+            orientation="Front",
+            image_landmarks=landmarks,
+            world_landmarks=landmarks,
+            frame_width=640,
+            frame_height=480,
+            **{field: value},
+        )
+
+
 def test_append_record_creates_parent_and_writes_one_jsonl_line(tmp_path, record):
     destination = tmp_path / "datasets" / "l2" / "samples.jsonl"
 

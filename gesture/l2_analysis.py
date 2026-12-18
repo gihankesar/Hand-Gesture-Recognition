@@ -6,14 +6,14 @@ Established target:
 - Index is digit 0 in Features.pip and Features.dip.
 
 Provisional:
-- The three L2 labels are instructed/annotated reference states.
+- The three L2 labels use the provisional instructed cues documented in
+  LEARNING_LOG.md.
 - They are metadata, not classifier outputs or evidence of threshold values.
 - No label thresholds are defined here.
 
 Unresolved protocol questions:
-- What physical instruction distinguishes each label state?
 - How much within-state variation is expected per participant?
-- How should repeated samples, handedness and participant groups be split?
+- How should repeated trials and participants be grouped for later evaluation?
 - Should the final protocol use image 2D, image 3D or world 3D as primary?
 """
 
@@ -38,14 +38,19 @@ class L2IndexMeasurement:
     sample_id: str
     label: str
     coordinate_space: str
-    pip_degrees: float
-    dip_degrees: float
+    status: str
+    reason: str | None
+    pip_degrees: float | None
+    dip_degrees: float | None
+    participant_id: str | None
+    session_id: str | None
+    trial_id: str | None
 
 
 def measure_l2_record(
     record: L2Record,
     coordinate_space: str = "world_3d",
-) -> L2IndexMeasurement | None:
+) -> L2IndexMeasurement:
     """Measure the existing index PIP/DIP representation for an L2 record."""
     if coordinate_space not in L2_COORDINATE_SPACES:
         raise ValueError(
@@ -71,15 +76,32 @@ def measure_l2_record(
         points = record.world_landmarks
 
     features = extract(points)
-    if features is None:
-        return None
 
     return L2IndexMeasurement(
         sample_id=record.sample_id,
         label=record.label,
         coordinate_space=coordinate_space,
-        pip_degrees=features.pip[0],
-        dip_degrees=features.dip[0],
+        status="ok" if features is not None else "unusable_geometry",
+        reason=(
+            None
+            if features is not None
+            else "The geometry extractor rejected the selected landmark set."
+        ),
+        pip_degrees=features.pip[0] if features is not None else None,
+        dip_degrees=features.dip[0] if features is not None else None,
+        participant_id=record.participant_id,
+        session_id=record.session_id,
+        trial_id=record.trial_id,
+    )
+
+
+def measure_l2_record_all_spaces(
+    record: L2Record,
+) -> tuple[L2IndexMeasurement, ...]:
+    """Return paired image 2D, image 3D and world 3D results for one record."""
+    return tuple(
+        measure_l2_record(record, coordinate_space)
+        for coordinate_space in L2_COORDINATE_SPACES
     )
 
 
@@ -106,7 +128,7 @@ def load_l2_records(path: str | Path) -> tuple[L2Record, ...]:
 def measure_l2_records(
     records: Iterable[L2Record],
     coordinate_space: str = "world_3d",
-) -> tuple[L2IndexMeasurement | None, ...]:
+) -> tuple[L2IndexMeasurement, ...]:
     """Measure each record in input order, preserving one slot per record."""
     return tuple(
         measure_l2_record(record, coordinate_space)
